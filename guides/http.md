@@ -6,21 +6,34 @@ Suppose a project management API accepts `PATCH /projects/7`. The stored project
 
 Agree on the expected outcome for each caller before comparing PHP with Rust. Use synthetic accounts and a fixed clock in an isolated application test. Represent the caller with a test identity and a known permission state. Keep tokens and customer data out of fixtures.
 
-In this example, account A owns Atlas. Account B owns a separate project. The operation changes the title to `Atlas II`. Reset both projects before each case. The example API hides projects outside a caller's account.
+In this example, account A owns Atlas. Account B owns a separate project. Reset both projects before each case. A PATCH changes the title to `Atlas II`. A GET reads the project. Requests send `Accept: application/json` unless stated otherwise. The result codes below are fixture labels for observed outcomes, including redirects and HTML errors.
 
 | Caller state | Project ID in the route | Expected HTTP status | Result code | Project effects |
 | --- | --- | --- | --- | --- |
 | Active editor in A | A's project | 200 | `updated` | One title change and one update event |
-| No token | A's project | 401 | `authentication_required` | None |
+| No token, `Accept: application/json` | A's project | 401 | `authentication_required` | None |
 | Expired token | A's project | 401 | `token_expired` | None |
 | Suspended account | A's project | 403 | `account_suspended` | None |
-| Restricted subaccount with read-only access | A's project | 403 | `edit_forbidden` | None |
+| Restricted subaccount, PATCH | A's project | 403 | `edit_forbidden` | None |
 | Active editor in A | B's project | 404 | `not_found` | None |
 | Active editor in A | Missing project | 404 | `not_found` | None |
+| Same restricted subaccount, GET | A's project | 200 | `read_allowed` | Returns Atlas without writes or events |
+| No token, no `Accept` header, named `login` route | A's project | 302 | `login_redirect` | None |
+| No token, no `Accept` header, missing `login` route | A's project | 500 | `login_route_missing` | None |
 
-**Decide between 403 and 404 explicitly.** [HTTP semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4) allow a server to conceal a forbidden resource with 404. A different API may deliberately return 403. Record the approved status and public error body for your application. When concealment is part of the contract, compare the foreign and missing project responses against the same expected shape. For [401 responses](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2), also check the `WWW-Authenticate` challenge. Record only its expected scheme in test notes.
+**Decide between 403 and 404 explicitly.** [HTTP semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4) allow a server to conceal a forbidden resource with 404. A different API may deliberately return 403. Record the approved status and public error body for your application. When concealment is part of the contract, compare the foreign and missing project responses against the same expected shape.
 
-For each refusal, verify both stored projects remain unchanged, no project record appears in the response, and no update job or event is emitted. Check required audit events separately. For the restricted subaccount, include one allowed read to show that read and edit permissions remain distinct.
+For each refusal, verify both stored projects remain unchanged, no project record appears in the response, and no update job or event is emitted. Check required audit events separately. Pair the subaccount's denied edit with its allowed read so a blanket refusal cannot pass.
+
+### Laravel guest responses
+
+In an isolated Laravel 12.77.0 application with the default `auth` middleware, a guest PATCH requesting JSON returned a JSON 401. The same non-AJAX request without `Accept` triggered a 302 redirect to `/login` when the named route existed. Without that route, resolving `route('login')` failed and the application returned an HTML 500. Disable redirect following when recording the first response. Check [how Laravel detects JSON requests](https://laravel.com/docs/12.x/requests#content-negotiation) and the application's [guest redirect configuration](https://laravel.com/docs/12.x/authentication#redirecting-unauthenticated-users). Treat the 500 as an observation to review with the owner before porting it.
+
+**Record whether PHP sends `WWW-Authenticate` on each 401.** The JSON response above omitted it. Match its presence or absence in Rust and compare the challenge when present. [HTTP specifies a challenge for 401](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2). If the team chooses to add one to a response that lacked it, document and test that intentional change separately.
+
+For [HTTP comparisons](../references/proof.md), set `"compare_headers": ["content-type", "location", "allow", "www-authenticate"]` in the plan. This replaces the default list. Include a successful request in the same run.
+
+### Check the recorded outcomes
 
 Run the [offline caller fixtures](../checks/policies/fixtures/callers.json) from the skill root.
 
@@ -28,7 +41,7 @@ Run the [offline caller fixtures](../checks/policies/fixtures/callers.json) from
 python3 checks/policies/check.py checks/policies/fixtures/callers.json
 ```
 
-The checker compares recorded outcomes only. Replace `observed` with each implementation's synthetic test results in separate copies. To verify the comparison, change the sixth observed status from 404 to 403 in a scratch copy. The checker should report `DIFF  case 6 (caller): status` and exit with code 1.
+Expect `10 matched, 0 differed`. The offline checker compares the supplied outcomes and does not inspect HTTP headers. Replace `observed` with each implementation's synthetic test results in separate copies. To verify the comparison, change the sixth observed status from 404 to 403 in a scratch copy. The checker should report `DIFF  case 6 (caller): status` and exit with code 1.
 
 ## Replay one field at a time
 

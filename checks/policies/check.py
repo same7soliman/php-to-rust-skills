@@ -6,8 +6,8 @@ from collections import Counter
 from pathlib import Path
 
 
-# Collection order matters for reads and audit events. All other collections
-# count duplicates but allow the storage engine to return rows in any order.
+# Cache reads, caller events and audit events preserve order. Other collections
+# count duplicates and allow rows in any order.
 RULES = {
     "caller": {"status": "status", "code": "label", "records": "bag",
                "writes": "bag", "events": "sequence"},

@@ -14,6 +14,14 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "twin.py"
 class Replies(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.paths.append(self.path)
+        if self.path in ("/php/guest", "/rust/guest"):
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            if self.path in self.server.challenge_paths:
+                self.send_header("WWW-Authenticate", "Bearer")
+            self.end_headers()
+            self.wfile.write(b'{"message":"Unauthenticated."}')
+            return
         if self.path == "/disconnect/api/orders":
             self.close_connection = True
             return
@@ -45,6 +53,7 @@ class TestTwin(unittest.TestCase):
 
     def setUp(self):
         self.http.paths.clear()
+        self.http.challenge_paths = set()
         self.plan = {
             "php": {"url": self.base + "/php"},
             "rust": {"url": self.base + "/rust"},
@@ -77,6 +86,18 @@ class TestTwin(unittest.TestCase):
         db = json.loads(self.invoke("--example-db").stdout)
         self.assertTrue(db["rows"] and db["never"])
         self.assertTrue(any(r.get("times", 1) > 1 for r in db["requests"]))
+
+    def test_guest_challenge_matches_php_presence_and_absence(self):
+        self.plan["requests"].append({"name": "guest", "path": "/guest"})
+        self.plan["compare_headers"] = ["content-type", "location", "allow", "www-authenticate"]
+        for paths, status in [(set(), 0), ({"/php/guest"}, 1), ({"/rust/guest"}, 1),
+                              ({"/php/guest", "/rust/guest"}, 0)]:
+            with self.subTest(paths=paths):
+                self.http.challenge_paths = paths
+                result = self.compare()
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                if status:
+                    self.assertIn("header www-authenticate", result.stdout)
 
     def test_local_match_and_mismatch(self):
         self.plan["requests"].append({"name": "ignored", "path": "/unused"})

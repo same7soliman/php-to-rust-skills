@@ -42,6 +42,24 @@
       "rule": "caller",
       "expected": {"status": 404, "code": "not_found", "records": [], "writes": [], "events": []},
       "observed": {"status": 404, "code": "not_found", "records": [], "writes": [], "events": []}
+    },
+    {
+      "id": "read-only-subaccount-read",
+      "rule": "caller",
+      "expected": {"status": 200, "code": "read_allowed", "records": ["atlas"], "writes": [], "events": []},
+      "observed": {"status": 200, "code": "read_allowed", "records": ["atlas"], "writes": [], "events": []}
+    },
+    {
+      "id": "laravel-no-token-non-json-with-login-route",
+      "rule": "caller",
+      "expected": {"status": 302, "code": "login_redirect", "records": [], "writes": [], "events": []},
+      "observed": {"status": 302, "code": "login_redirect", "records": [], "writes": [], "events": []}
+    },
+    {
+      "id": "laravel-no-token-non-json-without-login-route",
+      "rule": "caller",
+      "expected": {"status": 500, "code": "login_route_missing", "records": [], "writes": [], "events": []},
+      "observed": {"status": 500, "code": "login_route_missing", "records": [], "writes": [], "events": []}
     }
   ]
 }

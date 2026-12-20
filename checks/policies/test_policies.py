@@ -42,12 +42,28 @@ class PolicyTests(unittest.TestCase):
 
     def test_caller_matrix_preserves_status(self):
         path = FIXTURES / "callers.json"
-        self.assertIn("7 matched, 0 differed", self.call(path, 0))
+        self.assertIn("10 matched, 0 differed", self.call(path, 0))
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual([c["expected"]["status"] for c in data["cases"]],
-                         [200, 401, 401, 403, 403, 404, 404])
+                         [200, 401, 401, 403, 403, 404, 404, 200, 302, 500])
         data["cases"][5]["observed"]["status"] = 403
         self.assertIn("DIFF  case 6 (caller): status", self.document(data, 1))
+
+    def test_subaccount_can_read_but_cannot_edit(self):
+        data = json.loads((FIXTURES / "callers.json").read_text(encoding="utf-8"))
+        outcomes = {case["id"]: case["expected"] for case in data["cases"]}
+        self.assertEqual(outcomes["read-only-subaccount-read"], {
+            "status": 200, "code": "read_allowed", "records": ["atlas"], "writes": [], "events": [],
+        })
+        self.assertEqual(outcomes["read-only-subaccount"], {
+            "status": 403, "code": "edit_forbidden", "records": [], "writes": [], "events": [],
+        })
+
+    def test_caller_event_sequence_matters(self):
+        expected = {"status": 200, "code": "updated", "records": ["atlas"],
+                    "writes": ["atlas.title"], "events": ["project.updated", "summary.refreshed"]}
+        reversed_events = {**expected, "events": list(reversed(expected["events"]))}
+        self.assertIn("DIFF  case 1 (caller): events", self.case("caller", expected, reversed_events, 1))
 
     def test_caller_records_business_effects_separately(self):
         denied = {"status": 403, "code": "edit_forbidden", "records": [], "writes": [], "events": []}
