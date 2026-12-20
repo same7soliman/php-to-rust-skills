@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare the SQL one request ran on PHP and on Rust by statement shape, not by text."""
 
+import argparse
 from collections import Counter
 import difflib
 from pathlib import Path
@@ -34,7 +35,7 @@ CLAUSE = re.compile(
     r"|for update|for share|lock in share mode|returning|on duplicate key update)\b")
 
 
-def replace_token(match):
+def replace_token(match, ansi_quotes):
     token = match.group()
     if token.startswith("/*!"):
         raise ValueError("executable comments are unsupported")
@@ -44,20 +45,24 @@ def replace_token(match):
         raise ValueError("unterminated quote or comment")
     # Preserve simple quoted names in every identifier position, including OF lists.
     # Keeping the quotes prevents a name such as `limit` from ending a WHERE clause.
-    if token.startswith(('`', '"')) and re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
+    if token.startswith("`") or (ansi_quotes and token.startswith('"')):
+        if not re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
+            raise ValueError("unsupported quoted identifier")
         return "`" + token[1:-1] + "`"
-    if token.startswith("`"):
-        raise ValueError("unsupported quoted identifier")
     return "?"
 
 
-def normalize(line):
+def normalize(line, ansi_quotes=False):
     # Undo the escapes mysql --batch prints: \n, \t, \0 and a doubled backslash.
     sql = re.sub(r"\\([nt0\\])", lambda m: {"n": "\n", "t": " ", "0": ""}.get(m.group(1), "\\"), line)
     # A quoted comment marker is data. A quote inside a comment is inert.
-    sql = TOKEN.sub(replace_token, sql)
-    sql = re.sub(r"\$\d+|\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b", "?", sql, flags=re.I)
-    return " ".join(sql.lower().split())
+    sql = TOKEN.sub(lambda match: replace_token(match, ansi_quotes), sql)
+    sql = re.sub(r"(?<![\w$])(?:\$\d+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?![\w$])", "?", sql, flags=re.I)
+    sql = " ".join(sql.lower().split())
+    # Avoid silently losing part of an OF list if the capture uses ANSI_QUOTES.
+    if re.search(rf"\bfor (?:update|share) of (?:{QUALIFIED} *, *)*\?", sql):
+        raise ValueError("expected an identifier, check the capture and --ansi-quotes setting")
+    return sql
 
 
 def operation(sql):
@@ -146,8 +151,8 @@ def shape(sql):
     return text, kind != "select" or bool(locks)
 
 
-def read(path):
-    statements = [normalize(line) for line in Path(path).read_text(encoding="utf-8").splitlines()]
+def read(path, ansi_quotes=False):
+    statements = [normalize(line, ansi_quotes) for line in Path(path).read_text(encoding="utf-8").splitlines()]
     statements = [s for s in statements if s]
     setup = [s for s in statements if SETUP.match(s)]
     shapes = [shape(s) for s in statements if not SETUP.match(s)]
@@ -156,8 +161,9 @@ def read(path):
             "reads": Counter(text for text, ordered in shapes if not ordered)}
 
 
-def compare(php_path, rust_path):
-    php, rust = read(php_path), read(rust_path)
+def compare(php_path, rust_path, ansi_quotes=False):
+    php = read(php_path, ansi_quotes)
+    rust = read(rust_path, ansi_quotes)
     if php["total"] - php["setup"] + rust["total"] - rust["setup"] == 0:
         raise ValueError("no statements on either side: check the capture before comparing")
     issues = []
@@ -204,13 +210,20 @@ def demo():
 
 
 def main(args):
-    if args in (["--help"], ["-h"]) or len(args) not in (1, 2) or (len(args) == 1) != (args[0] == "--demo"):
-        print("Usage: python3 check.py --demo | PHP.sql RUST.sql")
-        return 0 if args in (["--help"], ["-h"]) else 2
-    if args == ["--demo"]:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--demo", action="store_true", help="run the bundled examples")
+    parser.add_argument("--ansi-quotes", action="store_true",
+                        help="interpret double quotes as identifiers in both traces (default: strings)")
+    parser.add_argument("paths", metavar="TRACE", nargs="*", help="PHP.sql followed by Rust.sql")
+    options = parser.parse_args(args)
+    if options.demo:
+        if options.paths or options.ansi_quotes:
+            parser.error("use --demo on its own")
         return demo()
+    if len(options.paths) != 2:
+        parser.error("provide PHP.sql and Rust.sql")
     try:
-        php, rust, issues = compare(*args)
+        php, rust, issues = compare(*options.paths, ansi_quotes=options.ansi_quotes)
     except (OSError, UnicodeError):
         print("Cannot read both inputs as UTF-8 text.", file=sys.stderr)
         return 2

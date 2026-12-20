@@ -19,12 +19,13 @@ class QueryTests(unittest.TestCase):
         self.assertNotIn("Traceback", out)
         return out
 
-    def pair(self, php, rust, status):
+    def pair(self, php, rust, status, *, ansi=False):
         with tempfile.TemporaryDirectory() as tmp:
             paths = [Path(tmp) / "php.sql", Path(tmp) / "rust.sql"]
             for path, lines in zip(paths, (php, rust)):
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            return self.call(*paths, status=status)
+            flags = ["--ansi-quotes"] if ansi else []
+            return self.call(*flags, *paths, status=status)
 
     def test_samples(self):
         self.call("--demo", status=0)
@@ -36,11 +37,18 @@ class QueryTests(unittest.TestCase):
         php = ["select * from `orders` where `id` = 5 and `note` = 'x = 1 and y in (2)'"]
         for rust in ("SELECT * FROM orders WHERE id = ? AND note = ?",
                      "select * from orders where id = $1 and note = $2",
-                     'SELECT * FROM "orders" WHERE "id" = 9 AND "note" = \'it\'\'s\'',
                      # mysql --batch prints the literal 'a\'b = 1' with its backslash doubled
                      "SELECT * FROM orders WHERE id = '5' AND note = 'a\\\\'b = 1'"):
             with self.subTest(rust=rust):
                 self.pair(php, [rust], 0)
+        self.pair(php, ['SELECT * FROM "orders" WHERE "id" = 9 AND "note" = \'it\'\'s\''], 0, ansi=True)
+
+    def test_double_quotes_follow_the_capture_mode(self):
+        quoted = ['select * from t where "active" = status']
+        literal = ["select * from t where 'active' = status"]
+        self.pair(quoted, literal, 0)
+        self.pair(quoted, literal, 1, ansi=True)
+        self.pair(quoted, ["select * from t where `active` = status"], 0, ansi=True)
 
     def test_filters_inside_literals_are_ignored(self):
         out = self.pair(["select * from t where a = 'b = 1'"], ["select * from t where a = 'x' and b = 1"], 1)
@@ -67,7 +75,7 @@ class QueryTests(unittest.TestCase):
         part = "select * from items"
         full = part + " where `limit` = 10 and account_id = 1 limit 20"
         self.assertIn("select items [account_id, limit]", self.pair([full], [part], 1))
-        self.pair([full], [part + ' where "limit" = ? and `account_id` = ? limit 5'], 0)
+        self.pair([full], [part + ' where "limit" = ? and `account_id` = ? limit 5'], 0, ansi=True)
         self.pair([full], [part + " where `limit` = ?"], 1)
         self.pair([part + " where items.`select` = ? and `or` = ?"], [part], 1)
         self.pair(["select * from `app`.`where` where `items`.`limit`=1"],
@@ -76,11 +84,13 @@ class QueryTests(unittest.TestCase):
     def test_double_quoted_lock_targets_keep_the_wait_policy(self):
         query = "select * from stock s join orders o on s.id=o.item_id for update"
         one = query + ' of "s" nowait'
-        self.assertIn("for update of s nowait", self.pair([one], [query], 1))
+        self.assertIn("for update of s nowait", self.pair([one], [query], 1, ansi=True))
+        self.assertIn("--ansi-quotes", self.pair([one], [query], 2))
         many = query + ' of s, "o" nowait'
-        self.pair([many], [query + " of `s`, o nowait"], 0)
-        self.pair([many], [query + " of s,o skip locked"], 1)
-        self.pair([one], [query + ' of "o" nowait'], 1)
+        self.pair([many], [query + " of `s`, o nowait"], 0, ansi=True)
+        self.pair([many], [query + " of s,o skip locked"], 1, ansi=True)
+        self.pair([one], [query + ' of "o" nowait'], 1, ansi=True)
+        self.pair([many], [query + " of s"], 2)
 
     def test_write_order_matters_and_read_order_does_not(self):
         reads = ["select * from a where id = 1", "select * from b where id = 2"]
@@ -107,6 +117,12 @@ class QueryTests(unittest.TestCase):
         self.pair(prefix + ["release savepoint first_write"], prefix + ["release savepoint second_write"], 1)
         self.pair(["savepoint first_write"], ["savepoint second_write"], 1)
         self.pair(["rollback to first_write"], ["rollback to ?"], 2)
+
+    def test_dollar_digits_in_an_identifier_survive_placeholder_normalization(self):
+        self.pair(["savepoint sp$1", "update t set n=$1 where id=$2", "rollback to `sp$1`"],
+                  ["savepoint `sp$1`", "update t set n=? where id=7", "rollback to sp$1"], 0)
+        self.pair(["savepoint sp$1"], ["savepoint sp$2"], 1)
+        self.pair(["select * from t$1 where id=$1"], ["select * from t$2 where id=? "], 1)
 
     def test_session_setup_is_counted_but_not_compared(self):
         out = self.pair(["SET NAMES utf8mb4", "select @@session.time_zone", "select * from t where id = 1"],

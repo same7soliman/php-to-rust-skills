@@ -34,6 +34,14 @@ Prefer a request-scoped application trace with placeholders. Use a dedicated, di
 3. If you already have a MySQL general log from an isolated test instance, keep only the request's `Query` and `Execute` entries. Exclude the capture session, unrelated activity and `Prepare` entries that would count a statement twice. Stop logging even if capture fails. Verify that `SELECT @@GLOBAL.general_log` returns `0` before retrying or reusing that instance. Discard the instance if you cannot confirm this. Never enable server-wide logging on a shared or production server for this check.
 4. Compare the two local files. Check that the expected operation actually ran on each side before interpreting a match.
 
+Use the same SQL mode on both sides. By default, the checker reads `"active"` as a MySQL string. If both captures use `ANSI_QUOTES`, pass `--ansi-quotes` to treat double quotes as identifier delimiters.
+
+```sh
+python3 checks/queries/check.py --ansi-quotes ../traces/php.sql ../traces/rust.sql
+```
+
+Keep the database connection ID with each event in the original trace. Verify that each write uses the connection that opened its transaction. The comparison files omit connection IDs, so a write on an autocommitting connection can still appear between `BEGIN` and `ROLLBACK`. [Check the stored state after rollback](../../guides/transactions.md) from a fresh connection.
+
 ## Read the result
 
 | Line | What it usually means |
@@ -52,7 +60,7 @@ The checker uses text patterns to compare statement kind, schema-qualified table
 
 Each locking clause keeps its mode, `OF` targets and wait policy. For example, changing `FOR UPDATE OF stock` to `FOR UPDATE OF orders` changes the result even if both tables appear in the join. The checker compares the target names as written, so review changes in table aliases manually.
 
-Use simple identifiers with MySQL backticks where needed. The checker also accepts simple double-quoted names, including lock targets. Prefer placeholders or single quotes for values. Ambiguous quoting modes, complex multi-table writes, unusual identifiers and stored routines need separate review.
+Use simple identifiers with MySQL backticks where needed. Prefer placeholders or single quotes for values. Ambiguous quoting modes, complex multi-table writes, unusual identifiers and stored routines need separate review.
 
 Values, ordinary comments, selected columns, `SET` columns, sorting, limits and session setup are outside the comparison. The checker pools names across subqueries, folds identifiers to lowercase and cannot establish semantic equivalence.
 
