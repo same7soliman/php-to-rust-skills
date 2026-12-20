@@ -1,0 +1,18 @@
+Follow-up brief
+
+Migration unit     {unit}
+PHP baseline       {revision}
+
+For each review finding, reproduce the original scenario and compare it with
+the agreed expectation. Record the evidence if the finding cannot be reproduced
+or the requested behavior conflicts with the baseline. Ask the owner to resolve
+any disputed change in behavior.
+
+For a confirmed difference, add a failing test, correct the implementation and
+rerun that test together with adjacent cases. When both implementations share
+a mistake, preserve the original observation and test the approved correction
+separately.
+
+Return a short list of fixed, deferred and unresolved items. Include the final
+build identifier, commands run and evidence for each result. Flag changes to
+stored formats, queued work or rollback steps for the release owner.

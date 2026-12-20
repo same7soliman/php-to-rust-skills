@@ -1,0 +1,17 @@
+Independent review
+
+Migration unit     {unit}
+PHP baseline       {revision}
+
+Compare the implementation with the agreed behavior and the original test
+records. Confirm the PHP revision, the Rust build and the path that actually
+ran. Check that both runs used equivalent starting data.
+
+Reproduce one normal case and one case where the outcome could differ. Check
+returned values, errors, ordering and effects that remain after completion.
+For a file, inspect its contents. For a job, count outputs after a retry.
+Identify any untested branches or assumptions about state shared with PHP.
+
+For each finding, give the case, expected behavior, actual behavior, supporting
+evidence and the effect on a caller. Separate confirmed differences from open
+questions. State what you could reproduce and which checks you could not run.

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "clinic-list",
+      "rule": "tenant",
+      "expected": {"records": ["north/visit-1", "north/visit-2"]},
+      "observed": {"records": ["north/visit-1", "south/visit-2"]}
+    },
+    {
+      "id": "library-public-card",
+      "rule": "visibility",
+      "expected": {"fields": ["title", "author"]},
+      "observed": {"fields": ["title", "author", "reader_note"]}
+    },
+    {
+      "id": "shop-spreadsheet",
+      "rule": "export",
+      "expected": {"cells": ["item-1/sku", "item-1/price", "item-2/sku"]},
+      "observed": {"cells": ["item-1/sku", "item-2/price", "item-2/sku"]}
+    },
+    {
+      "id": "newsletter-removal",
+      "rule": "deletion",
+      "expected": {"retained": ["consent-history/entry-3"]},
+      "observed": {"retained": ["consent-history/entry-3", "mailing-list/subscriber-3"]}
+    },
+    {
+      "id": "booking-event",
+      "rule": "logs",
+      "expected": {"plain": ["route", "result"], "redacted": ["contact"]},
+      "observed": {"plain": ["route", "result", "contact"], "redacted": []}
+    },
+    {
+      "id": "catalog-locales",
+      "rule": "cache",
+      "expected": {"outcomes": ["miss", "hit", "miss"], "sources": ["fr", "fr", "es"]},
+      "observed": {"outcomes": ["miss", "hit", "hit"], "sources": ["fr", "fr", "fr"]}
+    },
+    {
+      "id": "warehouse-receipt",
+      "rule": "audit",
+      "expected": {"events": ["approved", "received", "stocked"]},
+      "observed": {"events": ["approved", "stocked", "received"]}
+    }
+  ]
+}

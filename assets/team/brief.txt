@@ -1,0 +1,25 @@
+Implementation brief
+
+Migration unit     {unit}
+PHP baseline       {revision}
+
+Complete these details before handing off the work.
+- Owner and reviewer
+- Included entry points and files
+- Related areas that stay on PHP
+- Synthetic inputs and expected outputs
+- Allowed changes to stored data, files and queued work
+- How to run the comparison
+- Open decisions
+
+Run the smallest useful case on the stated PHP baseline. Capture the input,
+observable output and any effects after completion. Include a normal case, an
+empty or boundary case and a rejected operation. If work can be retried, record
+the final outcome after the retry.
+
+Implement the agreed unit in Rust. Run both versions from the same starting
+state in isolated tests. Verify which implementation handled each case.
+Keep the PHP observations unchanged when correcting the Rust code.
+
+Return the files changed, commands run, results by case, agreed differences and
+anything left untested. Describe how to return this unit to PHP if needed.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "PHP to Rust"
+  short_description: "Port PHP projects and verify Rust behavior"
+  default_prompt: "Use $php-to-rust to identify one unit in my PHP project, capture its behavior, and verify its Rust port."

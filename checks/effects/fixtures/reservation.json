@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "reservation-retry",
+      "ordered": false,
+      "expected": {
+        "state": {"available": 3, "reserved": 1},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      },
+      "php": {
+        "state": {"available": 3, "reserved": 1},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      },
+      "rust": {
+        "state": {"available": 3, "reserved": 1},
+        "effects": [{"kind": "pick", "sku": "p3", "units": 1}, {"kind": "receipt", "order": "o7"}]
+      }
+    }
+  ]
+}

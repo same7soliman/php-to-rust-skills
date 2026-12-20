@@ -1,0 +1,10 @@
+{
+  "php_revision": "shop-42",
+  "units": {
+    "GET /items": ["in stock", "empty catalog"],
+    "POST /orders": ["created", "invalid item", "repeat request"],
+    "cli:quote": ["regular", "discount"],
+    "worker:receipt": ["delivered", "retry"],
+    "schedule:daily-total": ["ordinary day", "empty day"]
+  }
+}

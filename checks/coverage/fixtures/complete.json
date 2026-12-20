@@ -1,0 +1,29 @@
+{
+  "units": {
+    "GET /items": {
+      "php_revision": "shop-42",
+      "handler": "rust",
+      "cases": {"in stock": "pass", "empty catalog": "pass"}
+    },
+    "POST /orders": {
+      "php_revision": "shop-42",
+      "handler": "rust",
+      "cases": {"created": "pass", "invalid item": "pass", "repeat request": "pass"}
+    },
+    "cli:quote": {
+      "php_revision": "shop-42",
+      "handler": "rust",
+      "cases": {"regular": "pass", "discount": "pass"}
+    },
+    "worker:receipt": {
+      "php_revision": "shop-42",
+      "handler": "rust",
+      "cases": {"delivered": "pass", "retry": "pass"}
+    },
+    "schedule:daily-total": {
+      "php_revision": "shop-42",
+      "handler": "rust",
+      "cases": {"ordinary day": "pass", "empty day": "pass"}
+    }
+  }
+}

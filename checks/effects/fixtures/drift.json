@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "duplicate-receipt",
+      "ordered": false,
+      "expected": {
+        "state": {"available": 3, "reserved": 1},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      },
+      "php": {
+        "state": {"available": 3, "reserved": 1},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      },
+      "rust": {
+        "state": {"available": 3, "reserved": 1},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      }
+    },
+    {
+      "id": "double-decrement",
+      "ordered": false,
+      "expected": {
+        "state": {"available": 3, "reserved": 1},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      },
+      "php": {
+        "state": {"available": 2, "reserved": 2},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      },
+      "rust": {
+        "state": {"available": 2, "reserved": 2},
+        "effects": [{"kind": "receipt", "order": "o7"}, {"kind": "pick", "sku": "p3", "units": 1}]
+      }
+    },
+    {
+      "id": "archive-after-close",
+      "ordered": true,
+      "expected": {
+        "state": {"batch": 5, "archived": true},
+        "effects": [{"kind": "closed", "batch": 5}, {"kind": "archived", "batch": 5}]
+      },
+      "php": {
+        "state": {"batch": 5, "archived": true},
+        "effects": [{"kind": "archived", "batch": 5}, {"kind": "closed", "batch": 5}]
+      },
+      "rust": {
+        "state": {"batch": 5, "archived": true},
+        "effects": [{"kind": "closed", "batch": 5}, {"kind": "archived", "batch": 5}]
+      }
+    }
+  ]
+}

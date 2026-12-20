@@ -1,0 +1,61 @@
+{
+  "php": ["php", "-n", "{root}/quote.php"],
+  "rust": ["{root}/quote"],
+  "cases": [
+    {
+      "name": "one item without a final newline",
+      "args": ["1"],
+      "stdin": "Mug",
+      "expect": {"exit": 0, "stdout": "1 x Mug = 1250 cents\n", "stderr": ""}
+    },
+    {
+      "name": "below the discount",
+      "args": ["9"],
+      "stdin": "  Café mug  \r\n",
+      "expect": {"exit": 0, "stdout": "9 x Café mug = 11250 cents\n", "stderr": ""}
+    },
+    {
+      "name": "discount starts at ten",
+      "args": ["10"],
+      "stdin": "Coffee cup\n",
+      "expect": {"exit": 0, "stdout": "10 x Coffee cup = 10000 cents\n", "stderr": ""}
+    },
+    {
+      "name": "largest quantity",
+      "args": ["999"],
+      "stdin": "Tea 🍵\n",
+      "expect": {"exit": 0, "stdout": "999 x Tea 🍵 = 999000 cents\n", "stderr": ""}
+    },
+    {
+      "name": "missing quantity",
+      "expect": {"exit": 2, "stdout": "", "stderr": "quantity must be 1 to 999 with no leading zeros\n"}
+    },
+    {
+      "name": "zero",
+      "args": ["0"],
+      "expect": {"exit": 2, "stdout": "", "stderr": "quantity must be 1 to 999 with no leading zeros\n"}
+    },
+    {
+      "name": "leading zero",
+      "args": ["09"],
+      "expect": {"exit": 2, "stdout": "", "stderr": "quantity must be 1 to 999 with no leading zeros\n"}
+    },
+    {
+      "name": "over the limit",
+      "args": ["1000"],
+      "expect": {"exit": 2, "stdout": "", "stderr": "quantity must be 1 to 999 with no leading zeros\n"}
+    },
+    {
+      "name": "blank item",
+      "args": ["2"],
+      "stdin": "   \n",
+      "expect": {"exit": 3, "stdout": "", "stderr": "expected one item name\n"}
+    },
+    {
+      "name": "multiple lines",
+      "args": ["2"],
+      "stdin": "Mug\nPlate\n",
+      "expect": {"exit": 3, "stdout": "", "stderr": "expected one item name\n"}
+    }
+  ]
+}
