@@ -14,13 +14,11 @@ SETUP = re.compile(r"(set|show|use)\b|select (@@|version\(\)|database\(\)|connec
 TRANSACTION = [
     (re.compile(r"(begin|start transaction)\b"), "begin"),
     (re.compile(r"commit\b"), "commit"),
-    (re.compile(r"rollback to\b"), "rollback to savepoint"),
     (re.compile(r"rollback\b"), "rollback"),
-    (re.compile(r"release savepoint\b"), "release savepoint"),
-    (re.compile(r"savepoint\b"), "savepoint"),
 ]
 OPERATOR = r"(?:<=>|<=|>=|<>|!=|=|<|>|\bnot (?:in|like|between)\b|\bin\b|\bis\b|\blike\b|\bbetween\b)"
 IDENT = r"(?:[a-z_][\w$]*|`[a-z_][\w$]*`)"
+SAVEPOINT = re.compile(r"(savepoint|release savepoint|rollback(?: work)? to(?: savepoint)?)\b")
 QUALIFIED = rf"{IDENT}(?:\.{IDENT})*"
 COLUMN = re.compile(rf"(?<![\w`$])({QUALIFIED}) ?" + OPERATOR)
 LOCK = re.compile(
@@ -44,17 +42,12 @@ def replace_token(match):
         return " "
     if len(token) == 1 or token == "/*":
         raise ValueError("unterminated quote or comment")
-    # Some application traces also quote simple table and column identifiers.
-    if token.startswith('"') and re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
-        before, after = match.string[:match.start()], match.string[match.end():]
-        if (re.search(r"\b(?:from|join|into|update)\s*$", before, re.I)
-                or re.match(r"\s*" + OPERATOR, after, re.I)):
-            return "`" + token[1:-1] + "`"
+    # Preserve simple quoted names in every identifier position, including OF lists.
+    # Keeping the quotes prevents a name such as `limit` from ending a WHERE clause.
+    if token.startswith(('`', '"')) and re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
+        return "`" + token[1:-1] + "`"
     if token.startswith("`"):
-        if not re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
-            raise ValueError("unsupported quoted identifier")
-        # Keep the quotes until after parsing so `limit` never ends a WHERE clause.
-        return token
+        raise ValueError("unsupported quoted identifier")
     return "?"
 
 
@@ -119,6 +112,13 @@ def filters(sql):
 
 def shape(sql):
     """Kind, tables, filtered columns and lock clause. Values and column order are left out."""
+    action = SAVEPOINT.match(sql)
+    if action:
+        name = re.fullmatch(rf" ({IDENT}) *;?", sql[action.end():])
+        if not name:
+            raise ValueError("expected a simple savepoint name")
+        verb = "rollback to savepoint" if sql.startswith("rollback") else action.group()
+        return verb + " " + name[1].strip("`"), True
     for pattern, name in TRANSACTION:
         if pattern.match(sql):
             return name, True

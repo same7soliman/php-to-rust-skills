@@ -99,6 +99,24 @@ class InventoryTests(unittest.TestCase):
             self.assertIn("GONE  VERSION-CONTROL /items", refreshed.stderr)
             self.assertIn("GONE  M-SEARCH /items", refreshed.stderr)
 
+    def test_manual_uppercase_label_survives_source_and_mixed_refresh(self):
+        manual = {"CLI reconcile stock": ["count discrepancies"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "old.json"
+            old.write_text(json.dumps({"php_revision": "r1", "units": manual}), encoding="utf-8")
+            args = ("--source", FIXTURES / "project", "--previous", old)
+            source = self.draft(*args, status=1)
+            self.assertEqual(json.loads(source.stdout)["units"]["CLI reconcile stock"], ["count discrepancies"])
+
+            route = "M-SEARCH stock.example.test/items"
+            old.write_text(json.dumps({"php_revision": "r1", "units": {**manual, route: ["lookup"]}}),
+                           encoding="utf-8")
+            self.assertIn("--routes", self.draft(*args, status=2).stderr)
+            mixed = self.draft(*args, "--routes", FIXTURES / "routes.json", status=1)
+            self.assertEqual(json.loads(mixed.stdout)["units"]["CLI reconcile stock"], ["count discrepancies"])
+            self.assertIn("GONE  " + route, mixed.stderr)
+            self.assertNotIn("GONE  CLI reconcile stock", mixed.stderr)
+
     def test_explicit_head_and_manual_skip(self):
         with tempfile.TemporaryDirectory() as tmp:
             routes, old = Path(tmp) / "routes.json", Path(tmp) / "old.json"

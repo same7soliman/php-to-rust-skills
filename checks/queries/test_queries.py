@@ -73,6 +73,15 @@ class QueryTests(unittest.TestCase):
         self.pair(["select * from `app`.`where` where `items`.`limit`=1"],
                   ["select * from `app`.`where`"], 1)
 
+    def test_double_quoted_lock_targets_keep_the_wait_policy(self):
+        query = "select * from stock s join orders o on s.id=o.item_id for update"
+        one = query + ' of "s" nowait'
+        self.assertIn("for update of s nowait", self.pair([one], [query], 1))
+        many = query + ' of s, "o" nowait'
+        self.pair([many], [query + " of `s`, o nowait"], 0)
+        self.pair([many], [query + " of s,o skip locked"], 1)
+        self.pair([one], [query + ' of "o" nowait'], 1)
+
     def test_write_order_matters_and_read_order_does_not(self):
         reads = ["select * from a where id = 1", "select * from b where id = 2"]
         self.pair(reads, reads[::-1], 0)
@@ -88,6 +97,16 @@ class QueryTests(unittest.TestCase):
                         ["begin", "insert into t (a) values (1)", "commit"], 1)
         self.assertIn("PHP #2 missing in Rust: savepoint", out)
         self.assertIn("PHP #4 missing in Rust: release savepoint", out)
+
+    def test_savepoint_reference_changes_the_rollback(self):
+        prefix = ["begin", "savepoint first_write", "update stock set n=1", "savepoint second_write"]
+        first = prefix + ["rollback to first_write", "commit"]
+        self.pair(first, prefix + ["ROLLBACK WORK TO SAVEPOINT `first_write`", "commit"], 0)
+        out = self.pair(first, prefix + ["rollback to savepoint second_write", "commit"], 1)
+        self.assertIn("rollback to savepoint first_write", out)
+        self.pair(prefix + ["release savepoint first_write"], prefix + ["release savepoint second_write"], 1)
+        self.pair(["savepoint first_write"], ["savepoint second_write"], 1)
+        self.pair(["rollback to first_write"], ["rollback to ?"], 2)
 
     def test_session_setup_is_counted_but_not_compared(self):
         out = self.pair(["SET NAMES utf8mb4", "select @@session.time_zone", "select * from t where id = 1"],

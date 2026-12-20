@@ -42,7 +42,7 @@ Prefer a request-scoped application trace with placeholders. Use a dedicated, di
 | `reads` with a shape on one side only | A filter that the framework added. Eloquent's soft deletes add `deleted_at` and a tenancy scope adds the account column. Check the matching [global scopes](../../references/traps.md#models-and-configuration). |
 | `order` without `for update` | Rust no longer makes concurrent writers wait as PHP did. Run the [race for the last seat](../../guides/transactions.md#race-for-the-last-seat). |
 | `order` with writes in another order | A different lock order between tables, which can cause deadlocks under load. |
-| `order` with `savepoint` | PHP nested a transaction. Laravel uses savepoints for nested transactions. |
+| `order` with `savepoint` | Check which writes the rollback undoes. The comparison keeps the name of each savepoint when it is created, released or rolled back to. Different naming conventions may need manual review. |
 
 Investigate each difference. For example, a single conditional `UPDATE` may safely replace a locked read. Prove that with the concurrent test, then record the decision with its regression case.
 
@@ -52,6 +52,8 @@ The checker uses text patterns to compare statement kind, schema-qualified table
 
 Each locking clause keeps its mode, `OF` targets and wait policy. For example, changing `FOR UPDATE OF stock` to `FOR UPDATE OF orders` changes the result even if both tables appear in the join. The checker compares the target names as written, so review changes in table aliases manually.
 
-Use simple identifiers with MySQL backticks where needed. Quoted values, ordinary comments, selected columns, `SET` columns, sorting, limits and session setup are outside the comparison. Simple double-quoted identifiers are recognized in some table and column positions. Ambiguous quoting modes, complex multi-table writes, unusual identifiers and stored routines need separate review. The checker pools names across subqueries and cannot establish semantic equivalence.
+Use simple identifiers with MySQL backticks where needed. The checker also accepts simple double-quoted names, including lock targets. Prefer placeholders or single quotes for values. Ambiguous quoting modes, complex multi-table writes, unusual identifiers and stored routines need separate review.
+
+Values, ordinary comments, selected columns, `SET` columns, sorting, limits and session setup are outside the comparison. The checker pools names across subqueries, folds identifiers to lowercase and cannot establish semantic equivalence.
 
 Exit code **0** means the shapes matched, **1** indicates differences, and **2** means the inputs could not be compared, including unsupported `WITH` forms. Compare values through the stored state and check session settings separately with [Match the session](../../references/traps.md#match-the-session).

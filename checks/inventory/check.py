@@ -17,7 +17,7 @@ EXTENSIONS = (".php", ".inc")
 CODE_UNIT = re.compile(r"(method|class|trait|enum|function):")
 # HTTP tchar, normalized to uppercase. The export reserves "|" as a separator.
 METHOD = r"[A-Z0-9!#$%&'*+.^_`~-]+"
-ROUTE_UNIT = re.compile(METHOD + " ")
+ROUTE_UNIT = re.compile(METHOD + r" [^\s/]*/")
 
 
 def unique_object(pairs):

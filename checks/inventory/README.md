@@ -51,3 +51,5 @@ Exit code `0` means every included unit has cases and none disappeared. `1` list
 `--skip` takes a shell-style pattern and can repeat. It also removes matching hand-declared units from the next draft. Record the reason for each skipped group in the decision record, for example framework service providers that the Rust service replaces as a whole.
 
 The tool reads declarations. It does not list console commands, queue consumers, schedules, methods reached through `__call` or framework code. Declare those by hand under other names, such as `cli:restock` or `worker:receipts`. Unless explicitly skipped, these units keep their cases and are never reported as gone.
+
+Reserve `METHOD /path`, `METHOD host/path` and the prefixes `method:`, `class:`, `trait:`, `enum:` and `function:` for generated units. A manual label such as `CLI reconcile stock` survives both source-only and mixed refreshes.
