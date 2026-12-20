@@ -9,6 +9,8 @@ from pathlib import Path
 # Collection order matters for reads and audit events. All other collections
 # count duplicates but allow the storage engine to return rows in any order.
 RULES = {
+    "caller": {"status": "status", "code": "label", "records": "bag",
+               "writes": "bag", "events": "sequence"},
     "tenant": {"records": "bag"},
     "visibility": {"fields": "bag"},
     "export": {"cells": "bag"},
@@ -52,6 +54,15 @@ def normalize(rule, outcome, where):
     result = {}
     for field, kind in schema.items():
         values = outcome[field]
+        if kind == "status":
+            require(type(values) is int and 100 <= values <= 599,
+                    f"{where}.{field} must be an integer HTTP status")
+            result[field] = values
+            continue
+        if kind == "label":
+            require(label(values), f"{where}.{field} must be a nonblank label")
+            result[field] = values
+            continue
         require(isinstance(values, list) and all(label(v) for v in values),
                 f"{where}.{field} must be a list of nonblank labels")
         result[field] = Counter(values) if kind == "bag" else values

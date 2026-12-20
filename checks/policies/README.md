@@ -10,7 +10,7 @@ From the repository root, using Python 3.9 or later, run
 python3 checks/policies/check.py --demo
 ```
 
-The demo checks seven [matching cases](fixtures/matches.json) and confirms that it catches seven [intentional differences](fixtures/drift.json). It uses only the Python standard library and local JSON files.
+The demo checks eight [matching cases](fixtures/matches.json) and confirms that it catches eight [intentional differences](fixtures/drift.json). It uses only the Python standard library and local JSON files.
 
 ## Describe a behavior
 
@@ -49,10 +49,11 @@ This example exits with code 1. Change the final observed read to a `miss` from 
 
 ## Choose what to record
 
-Use a unique, nonblank `id` per case. Put the listed fields in both `expected` and `observed`. Each field contains a list of nonblank strings. An empty list is valid for outcomes such as a deleted record with no remaining copies.
+Use a unique, nonblank `id` per case. Put the listed fields in both `expected` and `observed`. Fields contain lists of nonblank strings except for the caller's HTTP status and result code. An empty list is valid for outcomes such as a deleted record with no remaining copies.
 
 | Rule | Fields | What each label represents |
 | --- | --- | --- |
+| `caller` | `status`, `code`, `records`, `writes`, `events` | Integer HTTP status, a nonblank public outcome label, returned record aliases, business writes and ordered domain events. See the [caller matrix](../../guides/http.md#caller-permissions) and [fixtures](fixtures/callers.json). |
 | `tenant` | `records` | A visible record qualified by its organization, such as `north/visit-1`. |
 | `visibility` | `fields` | A field path visible to one reader, such as `book.title`. |
 | `export` | `cells` | A row and column together, such as `item-1/price`. This catches fields moving to the wrong row. |
@@ -61,7 +62,7 @@ Use a unique, nonblank `id` per case. Put the listed fields in both `expected` a
 | `cache` | `outcomes`, `sources` | One `hit` or `miss` and one source label per read, in order. Provide at least one read. |
 | `audit` | `events` | Ordered events for one operation, such as `approved`, `received`, `stocked`. |
 
-Cache reads and audit events preserve order. The other rules ignore order and count duplicate labels. Missing fields, unexpected fields, and duplicate JSON keys make the document invalid.
+Cache reads, domain events and audit events preserve order. Other lists ignore order and count duplicate labels. Missing fields, unexpected fields, and duplicate JSON keys make the document invalid.
 
 ## Use it during a migration
 
