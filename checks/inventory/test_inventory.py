@@ -35,12 +35,21 @@ class InventoryTests(unittest.TestCase):
         units = json.loads(proc.stdout)["units"]
         self.assertEqual(units["GET /api/shelves/{shelf}"], ["found", "missing shelf", "other account"])
         self.assertEqual(units["PUT /api/shelves/{shelf}"], [])
-        self.assertNotIn("HEAD /api/shelves/{shelf}", units)
+        self.assertEqual(units["HEAD /api/shelves/{shelf}"], [])
         self.assertNotIn("method:Warehouse\\Tests\\ShelfTest::testLabel", units)
         self.assertNotIn("method:Warehouse\\Shelf::secret", units)
         self.assertIn("GONE  method:Warehouse\\Shelf::oldName", proc.stderr)
         self.assertNotIn("cli:restock", proc.stderr)
-        self.assertIn("17 units: 3 with cases, 14 need cases, 2 no longer found, 0 skipped", proc.stderr)
+        self.assertIn("19 units: 3 with cases, 16 need cases, 2 no longer found, 0 skipped", proc.stderr)
+
+    def test_mixed_inventory_requires_both_inputs_before_reporting_removals(self):
+        for flag, fixture, missing in (("--source", "project", "--routes"),
+                                       ("--routes", "routes.json", "--source")):
+            with self.subTest(missing=missing):
+                proc = self.draft(flag, FIXTURES / fixture, "--previous", FIXTURES / "previous.json", status=2)
+                self.assertIn(missing, proc.stderr)
+                self.assertNotIn("GONE", proc.stderr)
+                self.assertEqual(proc.stdout, "")
 
     def test_completed_inventory_is_stable(self):
         first = json.loads(self.draft("--source", FIXTURES / "project", status=1).stdout)
@@ -57,11 +66,11 @@ class InventoryTests(unittest.TestCase):
         proc = self.draft("--routes", FIXTURES / "routes.json", "--previous", FIXTURES / "previous.json",
                           "--skip", "* /api/shelves/*", "--skip", "method:*", status=1)
         self.assertEqual(sorted(json.loads(proc.stdout)["units"]),
-                         ["GET /", "POST admin.example.test/reindex", "cli:restock"])
-        # GET, PUT and PATCH of the shelf route were found and skipped. The previous DELETE
+                         ["GET /", "HEAD /", "POST admin.example.test/reindex", "cli:restock"])
+        # GET, HEAD, PUT and PATCH of the shelf route were found and skipped. The previous DELETE
         # and method units match a pattern too, so they are not reported as gone.
         self.assertNotIn("GONE", proc.stderr)
-        self.assertIn("3 skipped", proc.stderr)
+        self.assertIn("4 skipped", proc.stderr)
 
     def test_symfony_routes(self):
         routes = {"shelf_show": {"path": "/shelves/{id}", "host": "ANY", "method": "GET|HEAD"},
@@ -70,7 +79,67 @@ class InventoryTests(unittest.TestCase):
             path = Path(tmp) / "routes.json"
             path.write_text(json.dumps(routes), encoding="utf-8")
             units = json.loads(self.draft("--routes", path, status=1).stdout)["units"]
-        self.assertEqual(sorted(units), ["ANY old.example.test/legacy", "GET /shelves/{id}"])
+        self.assertEqual(sorted(units), ["ANY old.example.test/legacy", "GET /shelves/{id}", "HEAD /shelves/{id}"])
+
+    def test_explicit_head_and_manual_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            routes, old = Path(tmp) / "routes.json", Path(tmp) / "old.json"
+            routes.write_text(json.dumps([{"method": "HEAD", "uri": "status"},
+                                          {"method": "GET|HEAD", "uri": "items"}]), encoding="utf-8")
+            old.write_text(json.dumps({"php_revision": "r1", "units": {
+                "GET /items": ["list"], "HEAD /items": ["no body", "denied"], "HEAD /status": ["healthy"],
+                "cli:stock": ["empty"], "worker:restock": ["retry"]}}), encoding="utf-8")
+            proc = self.draft("--routes", routes, "--previous", old, "--skip", "cli:*", status=0)
+            self.assertEqual(json.loads(proc.stdout)["units"], {
+                "GET /items": ["list"], "HEAD /items": ["no body", "denied"], "HEAD /status": ["healthy"],
+                "worker:restock": ["retry"]})
+            self.assertIn("1 skipped", proc.stderr)
+            self.assertNotIn("GONE", proc.stderr)
+
+    def test_reference_returns_and_classmap_globs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "composer.json").write_text(json.dumps({"autoload": {
+                "classmap": ["modules/*/src/"],
+                "exclude-from-classmap": ["/modules/*/src/Tests/"]}}), encoding="utf-8")
+            for module in ("A", "B"):
+                src = root / "modules" / module / "src"
+                (src / "Tests").mkdir(parents=True)
+                (src / "Tools.php").write_text(
+                    f"<?php namespace {module}; "
+                    "function &lookup() {static $x; return $x;} "
+                    "class Box { public function &access() {return $this->x;} }", encoding="utf-8")
+                (src / "Tests" / "Ignored.php").write_text("<?php class Ignored {}", encoding="utf-8")
+            result = self.draft("--source", root, status=1)
+            self.assertEqual(sorted(json.loads(result.stdout)["units"]), [
+                "function:A\\lookup", "function:B\\lookup", "method:A\\Box::access", "method:B\\Box::access"])
+
+    def test_invalid_composer_containers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for composer in ([], {"autoload": []}, {"autoload": {"psr-4": {"App\\": 42}}},
+                             {"autoload": {"psr-0": {"App": {"src": []}}}},
+                             {"autoload": {"classmap": "src"}}, {"autoload": {"files": None}},
+                             {"autoload": {"exclude-from-classmap": "/Tests/"}}):
+                with self.subTest(composer=composer):
+                    (root / "composer.json").write_text(json.dumps(composer), encoding="utf-8")
+                    self.draft("--source", root, status=2)
+
+    def test_invalid_routes_and_previous_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            routes, old = Path(tmp) / "routes.json", Path(tmp) / "old.json"
+            for data in ([], {}, [None], {"route": []}, [{"method": "", "uri": "x"}],
+                         [{"method": "GET|", "uri": "x"}], [{"method": "GET", "uri": "x", "domain": []}]):
+                with self.subTest(data=data):
+                    routes.write_text(json.dumps(data), encoding="utf-8")
+                    self.draft("--routes", routes, status=2)
+            routes.write_text('[{"method":"GET","uri":"x"}]', encoding="utf-8")
+            self.draft("--routes", routes, "--skip", "*", status=2)
+            for cases in ([False], [" "], ["same", "same"], [{}]):
+                with self.subTest(cases=cases):
+                    old.write_text(json.dumps({"php_revision": "r1", "units": {"GET /x": cases}}),
+                                   encoding="utf-8")
+                    self.draft("--routes", routes, "--previous", old, status=2)
 
     def test_draft_needs_cases_before_coverage_accepts_it(self):
         proc = self.draft("--routes", FIXTURES / "routes.json", status=1)

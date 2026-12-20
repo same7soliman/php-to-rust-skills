@@ -1,6 +1,6 @@
-# May you translate this package?
+# Which Composer packages need license review?
 
-A class-by-class port is a translation of the PHP code, and a translation carries the original license. A package you replace with an existing crate is not translated. A package whose PHP you rewrite line by line in Rust is. This check lists the license Composer recorded for every package and flags the ones you plan to translate.
+Before translating a dependency into Rust, record the exact version you use and check its license terms. This tool reads local Composer metadata, lists the packages it finds and flags planned translations for review. An `OK` means the declaration fell into the tool's notice category. You still need to check the actual license for the code you plan to use.
 
 ## Try the sample
 
@@ -11,31 +11,35 @@ python3 checks/licenses/check.py --demo
 python3 checks/licenses/check.py checks/licenses/fixtures/composer.lock acme/money acme/dual acme/sanitizer
 ```
 
-The [sample lock file](fixtures/composer.lock) holds invented packages. The second command lists all seven by category, then reports one flag and exits with code `1`.
+The [sample lock file](fixtures/composer.lock) contains invented packages. The second command lists seven packages, prints these three decisions and exits with code `1`.
 
 ```text
-OK    translate acme/money 2.1.0 (MIT): keep the copyright line and license text with the Rust crate
-OK    translate acme/dual 1.0.0 (MIT): keep the copyright line and license text with the Rust crate
-FLAG  translate acme/sanitizer 4.19.1 (LGPL-2.1-or-later): the translated crate keeps this license; decide on linking before translating
+OK    translate acme/money 2.1.0 (MIT): review the package's notice and attribution requirements
+OK    translate acme/dual 1.0.0 (MIT): review the package's notice and attribution requirements
+FLAG  translate acme/sanitizer 4.19.1 (LGPL-2.1-or-later): review source and linking terms before translating
 ```
 
 ## Check your project
 
-Pass `composer.lock`, or `vendor/composer/installed.json` when the project has no lock file, then the packages you will translate. With no package names the command only prints the report. Development packages are left out because they do not ship.
+Pass the lock file followed by the names of the dependencies you plan to translate. Omit the names for an inventory only.
 
-| Category | Licenses | Before translating |
-| --- | --- | --- |
-| notice | MIT, BSD, Apache-2.0, ISC, PHP-3.01 and similar | Keep the copyright line and license text. Apache-2.0 also keeps its `NOTICE` and marks changed files. |
-| weak copyleft | LGPL, MPL, EPL, CDDL | The translated crate keeps the license and its source stays available. Rust links crates statically, which makes LGPL's relinking terms harder to meet in a distributed binary. |
-| strong copyleft | GPL, AGPL, EUPL, OSL | The combined program may have to use the same license when distributed. AGPL also applies when users reach the program over a network. |
-| proprietary, unknown | `proprietary` or nothing declared | Find the owner and get written permission first. |
+```sh
+python3 checks/licenses/check.py ../app/composer.lock
+python3 checks/licenses/check.py ../app/composer.lock vendor/package
+```
 
-Composer reads a list of licenses, or `or`, as a choice, so the report picks the least demanding option and names it. `and` needs every part, so the most demanding part decides. The categories say what to check, not what the law requires in your situation. Get a decision from whoever is responsible for licensing before translating anything outside the notice category.
+The tool reads `packages` from `composer.lock` and skips `packages-dev`. You can also pass `vendor/composer/installed.json`. The tool excludes entries listed in `dev-package-names` when present. Composer 1's flat list has no such field, so the tool reports every entry. Check separately for development dependencies that end up in a release.
 
-## Keep the notices with the port
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The inventory completed and no requested translation raised a flag. An inventory alone never flags a translation. |
+| `1` | At least one requested package needs review for copyleft, proprietary or unknown terms. |
+| `2` | The file could not be read, the package list was invalid or a requested name was missing. |
 
-- Put each translated package in its own crate. Copy the upstream copyright line and license text into the crate folder and set `license` in its `Cargo.toml` to the SPDX identifier.
-- List each translated package with its version, upstream address and license in a third-party notices file at the repository root.
-- Serve front-end assets, templates and language files under their original licenses. Downloading the original packages at install time avoids keeping modified copies in the repository.
-- Check the root `composer.json` and who owns the application's own code. Code written for a client may belong to the client.
-- Record the licenses of the crates the Rust side adds as well. `cargo deny check licenses` from [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) can enforce a list.
+The checker treats [Composer license arrays and `OR`](https://getcomposer.org/doc/04-schema.md#license) as alternatives. It reports one option, preferring notice, then weak copyleft, strong copyleft, proprietary and unknown. Verify that your intended use allows that choice. `AND` retains every requirement in the chosen branch. For example, `(MIT OR BSD-3-Clause) AND GPL-3.0-only` still triggers a flag. Unsupported expressions such as `WITH` exceptions and missing declarations require manual review.
+
+## Record the decision
+
+- Read the license, notices and file headers for the exact package version. Record the upstream URL, version, relevant terms and chosen option in the migration plan.
+- Confirm the intended use and distribution with the person responsible for licensing. Record any required notices, source availability, linking conditions or permissions before translating.
+- Check the application's own code, assets and new Rust dependencies separately. Include any required notices in the release and revisit the decision when a dependency changes.

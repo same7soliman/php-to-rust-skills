@@ -13,11 +13,11 @@ WEAK = ("LGPL", "MPL", "EPL", "CDDL")
 STRONG = ("AGPL", "GPL", "EUPL", "OSL", "SSPL")
 CATEGORIES = ["notice", "weak copyleft", "strong copyleft", "proprietary", "unknown"]
 NEXT_STEP = {
-    "notice": "keep the copyright line and license text with the Rust crate",
-    "weak copyleft": "the translated crate keeps this license; decide on linking before translating",
-    "strong copyleft": "the Rust program may have to use this license; decide before translating",
-    "proprietary": "translate only with the owner's written permission",
-    "unknown": "find the actual license before translating",
+    "notice": "review the package's notice and attribution requirements",
+    "weak copyleft": "review source and linking terms before translating",
+    "strong copyleft": "review distribution and integration terms before translating",
+    "proprietary": "confirm permission before translating",
+    "unknown": "review the original license declaration before translating",
 }
 
 
@@ -26,45 +26,92 @@ def category(spdx):
         return "notice"
     if spdx.lower() == "proprietary":
         return "proprietary"
-    name = spdx.upper()
-    for prefix, kind in ((WEAK, "weak copyleft"), (STRONG, "strong copyleft")):
-        if name.startswith(prefix):
-            return kind
+    match = re.fullmatch(r"([A-Z]+)-\d+(?:\.\d+)*(?:-ONLY|-OR-LATER|\+)?", spdx.upper())
+    if match and match[1] in WEAK:
+        return "weak copyleft"
+    if match and match[1] in STRONG:
+        return "strong copyleft"
     return "unknown"
 
 
+def rank(choice):
+    return CATEGORIES.index(choice[0])
+
+
+def evaluate(expression):
+    """Resolve grouped AND/OR choices, leaving unsupported declarations intact for review."""
+    tokens = iter(re.findall(r"[()]|[^()\s]+", expression))
+
+    def group(closing=""):
+        choices, required = [], []
+        while True:
+            token = next(tokens, "")
+            if token == "(":
+                required.append(group(")"))
+            elif (token.upper() not in {"WITH", "AND", "OR"}
+                  and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*\+?", token)):
+                required.append((category(token), token))
+            else:
+                raise ValueError("expected a license identifier or group")
+
+            operator = next(tokens, "").upper()
+            if operator == "AND":
+                continue
+            # AND binds more tightly than OR. Keep every term in the chosen branch.
+            kind = max(required, key=rank)[0]
+            choices.append((kind, " and ".join(text for _, text in required)))
+            required = []
+            if operator == closing:
+                return min(choices, key=rank)
+            if operator != "OR":
+                raise ValueError("unsupported operator or unmatched parenthesis")
+
+    try:
+        return group()
+    except (ValueError, RecursionError):
+        return "unknown", expression
+
+
 def license_of(package):
-    """The least demanding choice. Composer reads a list, or `or`, as a choice; `and` needs all parts."""
+    """Composer arrays offer alternatives. Report one according to the review categories."""
     value = package.get("license")
     options = [value] if isinstance(value, str) else value if isinstance(value, list) else []
-    choices = []
-    for option in options:
-        if not isinstance(option, str):
-            continue
-        for choice in re.split(r"\s+or\s+", option, flags=re.I):
-            parts = [p.strip("() ") for p in re.split(r"\s+and\s+", choice, flags=re.I)]
-            if all(parts):
-                worst = max((category(p) for p in parts), key=CATEGORIES.index)
-                choices.append((CATEGORIES.index(worst), worst, " and ".join(parts)))
-    if not choices:
-        return "unknown", "none declared"
-    _, kind, text = min(choices)
-    return kind, text
+    choices = [evaluate(s.strip()) for s in options if isinstance(s, str) and s.strip()]
+    return min(choices, key=rank, default=("unknown", "none declared"))
+
+
+def reject_constant(value):
+    raise ValueError(f"invalid JSON number: {value}")
+
+
+def unique_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key: {key}")
+        obj[key] = value
+    return obj
 
 
 def packages(lock_path):
     try:
-        lock = json.loads(Path(lock_path).read_text(encoding="utf-8"))
+        lock = json.loads(Path(lock_path).read_text(encoding="utf-8"),
+                          parse_constant=reject_constant, object_pairs_hook=unique_keys)
     except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         raise ValueError(f"cannot read {lock_path}: {exc}") from exc
     # composer.lock and Composer 2's vendor/composer/installed.json hold a packages list,
-    # Composer 1's installed.json is the list itself. Development packages never ship, so
-    # packages-dev and the names in dev-package-names are left out.
+    # Composer 1's installed.json is the list itself, without separate development metadata.
     items = lock if isinstance(lock, list) else lock.get("packages") if isinstance(lock, dict) else None
     if not isinstance(items, list) or not all(isinstance(p, dict) and isinstance(p.get("name"), str)
+                                              and p["name"].strip()
                                               for p in items):
         raise ValueError(f"{lock_path} has no Composer packages list")
-    dev = set(lock.get("dev-package-names", [])) if isinstance(lock, dict) else set()
+    if len({p["name"] for p in items}) != len(items):
+        raise ValueError(f"{lock_path} has duplicate package names")
+    dev_names = lock.get("dev-package-names", []) if isinstance(lock, dict) else []
+    if not isinstance(dev_names, list) or not all(isinstance(n, str) and n.strip() for n in dev_names):
+        raise ValueError("dev-package-names must be a list of nonempty strings")
+    dev = set(dev_names)
     return {p["name"]: (str(p.get("version", "?")), *license_of(p)) for p in items if p["name"] not in dev}
 
 

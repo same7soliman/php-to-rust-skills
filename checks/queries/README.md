@@ -27,21 +27,12 @@ DIFF  order  PHP #2 missing in Rust: select stock [shelf_id, sku] for update
 
 ## Capture one request
 
-Use a disposable MySQL server with the same starting snapshot for each side. The log is global and records values, so nothing else may use the server during a capture. Never enable it on a shared or production server, and keep the files out of the repository.
+Prefer a request-scoped application trace with placeholders. Use a dedicated, disposable local MySQL instance containing synthetic data. Capture one request from each implementation against identical starting snapshots. Keep traces outside the repository.
 
-```sh
-sql() { mysql --host=127.0.0.1 --port=13306 --user=root --password="$TEST_DB_PASSWORD" \
-  --batch --skip-column-names "$@"; }
-sql -e "SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'; TRUNCATE mysql.general_log;"
-# Send the request to PHP once.
-sql -e "SELECT CONVERT(argument USING utf8mb4) FROM mysql.general_log
-        WHERE command_type IN ('Query', 'Execute') AND thread_id <> CONNECTION_ID();
-        SET GLOBAL general_log = 'OFF';" > php.local.sql
-```
-
-Restore the snapshot and repeat for Rust into `rust.local.sql`, then compare both files. `Execute` rows hold the statement with its values. `Prepare` rows repeat it with placeholders and would count it twice. The rows come back in the order they were written. Sorting by `event_time` can swap statements logged in the same microsecond.
-
-These steps were checked on MySQL 8.4 with PDO in both prepare modes: server-side, which Laravel's connector selects by default, and emulated. A log written by the application also works if it holds one statement per line.
+1. Record each executed statement once, in execution order. Save UTF-8 text with one statement per physical line. Encode embedded newlines as `\n` and double literal backslashes, as in MySQL batch output.
+2. Use a per-request sequence number to export statements in execution order. If a trace cannot establish that order, repeat the case with instrumentation that can. Timestamps alone may tie.
+3. If you already have a MySQL general log from an isolated test instance, keep only the request's `Query` and `Execute` entries. Exclude the capture session, unrelated activity and `Prepare` entries that would count a statement twice. Stop logging even if capture fails. Verify that `SELECT @@GLOBAL.general_log` returns `0` before retrying or reusing that instance. Discard the instance if you cannot confirm this. Never enable server-wide logging on a shared or production server for this check.
+4. Compare the two local files. Check that the expected operation actually ran on each side before interpreting a match.
 
 ## Read the result
 
@@ -57,4 +48,8 @@ A difference is a question, not a verdict. A single conditional `UPDATE` can saf
 
 ## Limits
 
-This is a text heuristic, not a SQL parser. It compares the statement kind, tables after `FROM`, `JOIN`, `INTO` and `UPDATE`, columns compared after the first `WHERE`, and the lock clause. Values, selected columns, `SET` columns, sorting, limits and session setup (`SET`, `SHOW`, `USE`, `@@` reads) are left out. Compare values through the stored state, and compare session settings once as described in [Match the session](../../references/traps.md#match-the-session). Reads may come in any order. Writes, locking reads and transaction statements must keep theirs.
+The checker uses text patterns to compare statement kind, schema-qualified table names, filtered column names and lock clauses. It reads past common `WITH` definitions to identify the outer operation. Writes, locking reads and transaction statements keep their order. Ordinary reads may arrive in any order.
+
+Use simple identifiers with MySQL backticks where needed. Quoted values, ordinary comments, selected columns, `SET` columns, sorting, limits and session setup are outside the comparison. Simple double-quoted identifiers are recognized in some table and column positions. Ambiguous quoting modes, complex multi-table writes, unusual identifiers and stored routines need separate review. The checker pools names across subqueries and cannot establish semantic equivalence.
+
+Exit code **0** means the shapes matched, **1** indicates differences, and **2** means the inputs could not be compared, including unsupported `WITH` forms. Compare values through the stored state and check session settings separately with [Match the session](../../references/traps.md#match-the-session).

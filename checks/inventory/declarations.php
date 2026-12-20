@@ -79,7 +79,7 @@ function declarations(array $all): array
             $depth--;
         } elseif ($token === T_FUNCTION) {
             $at = $i + 1;
-            if ($id($tokens[$at] ?? null) === '&') {
+            if (in_array($id($tokens[$at] ?? null), ['&', T_AMPERSAND_NOT_FOLLOWED_BY_VAR_OR_VARARG], true)) {
                 $at++;
             }
             // A declaration is a plain name followed by its parameters. This skips closures and

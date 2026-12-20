@@ -73,6 +73,39 @@ class QueryTests(unittest.TestCase):
                         ["select * from t where id = 2"], 0)
         self.assertIn("session setup left out: PHP 2, Rust 0", out)
 
+    def test_comments_and_quoted_values_do_not_create_filters_or_locks(self):
+        base = "select * from items where label = ?"
+        for literal in ('"for update"', "'/*'", "'# -- text'", '"it""s for update"'):
+            self.pair([base], [base.replace("?", literal)], 0)
+        for comment in ("-- and deleted_at is null", "# and deleted_at is null",
+                        "/* receiver's filter: and deleted_at is null */"):
+            self.pair([base + " and deleted_at is null"], [base + " " + comment], 1)
+        self.pair([base + " for update"], [base.replace("?", '"for update"')], 1)
+        self.pair([base + " and id=1"], [base + r" -- ignore\n and id=1"], 0)
+
+    def test_sort_expression_cannot_stand_in_for_a_filter(self):
+        base = "select * from items where account_id=4"
+        sorted_items = base + " order by deleted_at is null, id"
+        self.pair([base], [sorted_items], 0)
+        self.pair([base + " and deleted_at is null"], [sorted_items], 1)
+        self.pair([base + " and (id in (select id from t where live=1 order by n is null))"],
+                  [base + " and id in (select id from t where live=1)"], 0)
+
+    def test_cte_write_kind_target_and_order(self):
+        prefix = "with ids as (select id from staging), more as (select id from ids) "
+        update = prefix + "update stock set n=1 where id in (select id from more)"
+        other = update.replace("stock", "orders")
+        self.assertIn("update stock", self.pair([update], [other], 1))
+        self.pair([update, other], [other, update], 1)
+        self.pair([update], [update.replace("n=1", "x=3")], 0)
+        self.pair([update], [prefix + "delete from stock where id in (select id from more)"], 1)
+        self.pair([update], [prefix + "unsupported operation"], 2)
+        self.pair([update], ["with ids as (select id from staging"], 2)
+
+    def test_table_qualifiers_matter(self):
+        self.pair(["select * from archive.items"], ["select * from main.items"], 1)
+        self.pair(["update archive.items set n=1"], ["update main.items set n=1"], 1)
+
     def test_invalid_input(self):
         self.call(status=2)
         self.call("--demo", "extra", status=2)

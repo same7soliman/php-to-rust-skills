@@ -22,16 +22,91 @@ TRANSACTION = [
 OPERATOR = r"(?:<=>|<=|>=|<>|!=|=|<|>|\bnot (?:in|like|between)\b|\bin\b|\bis\b|\blike\b|\bbetween\b)"
 COLUMN = re.compile(r"([a-z_][\w$]*(?:\.[a-z_][\w$]*)?) ?" + OPERATOR)
 KEYWORDS = {"and", "or", "not", "on", "when", "then", "else", "case", "end", "null", "exists"}
+TOKEN = re.compile(
+    r"""'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`"""
+    r"""|/\*.*?\*/|--(?=\s|$)[^\n]*|#[^\n]*|/\*|['"`]""", re.S)
+CLAUSE = re.compile(
+    r"[()]|\b(?:where|select|order by|group by|having|limit|window|union|intersect|except"
+    r"|for update|for share|lock in share mode|returning|on duplicate key update)\b")
+
+
+def replace_token(match):
+    token = match.group()
+    if token.startswith("/*!"):
+        raise ValueError("executable comments are unsupported")
+    if token.startswith(("#", "--", "/*")) and token != "/*":
+        return " "
+    if len(token) == 1 or token == "/*":
+        raise ValueError("unterminated quote or comment")
+    # Some application traces also quote simple table and column identifiers.
+    if token.startswith('"') and re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
+        before, after = match.string[:match.start()], match.string[match.end():]
+        if (re.search(r"\b(?:from|join|into|update)\s*$", before, re.I)
+                or re.match(r"\s*" + OPERATOR, after, re.I)):
+            return token[1:-1]
+    if token.startswith("`"):
+        if not re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
+            raise ValueError("unsupported quoted identifier")
+        return token[1:-1]
+    return "?"
 
 
 def normalize(line):
     # Undo the escapes mysql --batch prints: \n, \t, \0 and a doubled backslash.
-    sql = re.sub(r"\\([nt0\\])", lambda m: {"n": " ", "t": " ", "0": ""}.get(m.group(1), "\\"), line)
-    sql = re.sub(r"/\*.*?\*/", " ", sql)
-    sql = re.sub(r"'(?:[^'\\]|\\.|'')*'", "?", sql)
-    sql = re.sub(r"[`\"]", "", sql)
+    sql = re.sub(r"\\([nt0\\])", lambda m: {"n": "\n", "t": " ", "0": ""}.get(m.group(1), "\\"), line)
+    # A quoted comment marker is data. A quote inside a comment is inert.
+    sql = TOKEN.sub(replace_token, sql)
     sql = re.sub(r"\$\d+|\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b", "?", sql, flags=re.I)
     return " ".join(sql.lower().split())
+
+
+def operation(sql):
+    """Skip complete CTE bodies, preserving their contents for table and filter checks."""
+    if not re.match(r"with\b", sql):
+        return sql
+    rest = re.sub(r"^with (?:recursive )?", "", sql)
+    while True:
+        head = re.match(r"[a-z_][\w$]* *(?:\([^()]*\) *)?as *\(", rest)
+        if not head:
+            raise ValueError("unsupported WITH clause")
+        depth = 1
+        for i in range(head.end(), len(rest)):
+            if rest[i] == "(":
+                depth += 1
+            elif rest[i] == ")":
+                depth -= 1
+                if not depth:
+                    rest = rest[i+1:].lstrip()
+                    break
+        else:
+            raise ValueError("unclosed WITH body")
+        if not rest.startswith(","):
+            if not re.match(r"(?:select|update|delete|insert|replace)\b", rest):
+                raise ValueError("unsupported statement after WITH")
+            return rest
+        rest = rest[1:].lstrip()
+
+
+def filters(sql):
+    # Grouped predicates inherit WHERE, nested queries start their own clauses.
+    active, columns, start = [False], set(), 0
+    for token in CLAUSE.finditer(sql):
+        if active[-1]:
+            columns.update(COLUMN.findall(sql[start:token.start()]))
+        start = token.end()
+        if token.group() == "(":
+            active.append(active[-1])
+        elif token.group() == ")":
+            if len(active) == 1:
+                raise ValueError("unbalanced parentheses")
+            active.pop()
+        else:
+            active[-1] = token.group() == "where"
+    if len(active) != 1:
+        raise ValueError("unbalanced parentheses")
+    if active[-1]:
+        columns.update(COLUMN.findall(sql[start:]))
+    return {c.split(".")[-1] for c in columns} - KEYWORDS
 
 
 def shape(sql):
@@ -39,16 +114,18 @@ def shape(sql):
     for pattern, name in TRANSACTION:
         if pattern.match(sql):
             return name, True
-    kind = sql.split(" ", 1)[0]
-    kind = "select" if kind == "with" else kind
-    target = re.match(r"(?:update(?: low_priority| ignore)* |(?:insert|replace)\b.*?\binto )([\w$.]+)", sql)
+    main = operation(sql)
+    kind = main.split(" ", 1)[0]
+    target = re.match(r"(?:update(?: low_priority| ignore)* |delete from |(?:insert|replace)\b.*?\binto )([\w$.]+)", main)
+    if main != sql and kind != "select" and not target:
+        raise ValueError("unsupported write target after WITH")
     tables = set(re.findall(r"\b(?:from|join) ([a-z_][\w$.]*)", sql))
-    tables |= {target.group(1)} if target else set()
-    tables = {t.split(".")[-1] for t in tables}
+    # Place the write target first so reversing a source and destination differs.
+    names = sorted(tables)
+    if target:
+        names = [target.group(1)] + sorted(tables - {target.group(1)})
     lock = re.search(r"\b(for update|for share|lock in share mode)\b(.*)", sql)
-    where = re.split(r"\bwhere\b", sql[:lock.start()] if lock else sql, maxsplit=1)
-    columns = {c.split(".")[-1] for c in COLUMN.findall(where[1])} - KEYWORDS if len(where) == 2 else set()
-    text = f"{kind} {', '.join(sorted(tables)) or '-'} [{', '.join(sorted(columns))}]"
+    text = f"{kind} {', '.join(names) or '-'} [{', '.join(sorted(filters(sql)))}]"
     if lock:
         text += " for share" if "share" in lock.group(1) else " for update"
         text += "".join(f" {w}" for w in ("nowait", "skip locked") if w in lock.group(2))

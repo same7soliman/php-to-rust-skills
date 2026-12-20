@@ -46,7 +46,8 @@ Run commands from the skill directory, passing absolute paths to project fixture
 - `python3 checks/cli/check.py --demo` runs real PHP and Rust programs. It needs PHP and rustc.
 - `python3 checks/effects/check.py --demo` and `python3 checks/policies/check.py --demo` check observations from fixtures.
 - `python3 checks/queries/check.py --demo` compares the SQL one request sent on each side. Capture it only on a disposable database.
-- `python3 checks/inventory/check.py --demo` drafts the unit list with PHP's tokenizer, and `python3 checks/licenses/check.py --demo` reads Composer's license records.
+- `python3 checks/inventory/check.py --demo` drafts the unit list with PHP 8.1+ and its tokenizer extension. Add missing runtime entry points and cases by hand.
+- `python3 checks/licenses/check.py --demo` reads Composer's license records. Confirm the terms of the exact package version before translating it.
 - For multi-unit work, [track coverage](checks/coverage/README.md) against the source revision. Use [a handoff brief](references/start.md) when multiple contributors share the port.
 
 ## Report the result

@@ -13,7 +13,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 EXTENSIONS = (".php", ".inc")
 # Names this tool produces. Any other unit, such as cli:import, was declared by hand and is kept.
-GENERATED = re.compile(r"(method|class|trait|enum|function):|[A-Z]+ ")
+CODE_UNIT = re.compile(r"(method|class|trait|enum|function):")
+ROUTE_UNIT = re.compile(r"[A-Z]+ ")
 
 
 def unique_object(pairs):
@@ -32,9 +33,29 @@ def read_json(path):
         raise ValueError(f"{path}: {exc}") from exc
 
 
+def valid_label(value):
+    return isinstance(value, str) and value and value == value.strip() and value.isprintable()
+
+
+def path_list(value, kind):
+    if not isinstance(value, list) or not all(valid_label(p) for p in value):
+        raise ValueError(f"composer.json autoload.{kind} must be a list of nonempty paths")
+    return value
+
+
+def classmap_exclusion(pattern):
+    # Composer patterns start at the package root and include descendants.
+    pattern = re.escape(pattern.strip("/"))
+    pattern = pattern.replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.compile(pattern + r"(?:/|$)")
+
+
 def autoload_files(root):
     """PHP files named by composer.json's autoload section. Test code under autoload-dev is left out."""
-    autoload = read_json(root / "composer.json").get("autoload", {})
+    composer = read_json(root / "composer.json")
+    if not isinstance(composer, dict):
+        raise ValueError("composer.json must be an object")
+    autoload = composer.get("autoload", {})
     if not isinstance(autoload, dict):
         raise ValueError("composer.json autoload must be an object")
     paths = []
@@ -43,20 +64,35 @@ def autoload_files(root):
         if not isinstance(prefixes, dict):
             raise ValueError(f"composer.json autoload.{kind} must be an object")
         for targets in prefixes.values():
-            paths.extend([targets] if isinstance(targets, str) else targets)
-    for kind in ("classmap", "files"):
-        paths.extend(autoload.get(kind, []))
-    if not all(isinstance(name, str) for name in paths):
-        raise ValueError("composer.json autoload paths must be strings")
+            names = [targets] if isinstance(targets, str) else targets
+            paths.extend(path_list(names, kind))
+    paths.extend(path_list(autoload.get("files", []), "files"))
+    classmap = path_list(autoload.get("classmap", []), "classmap")
+    exclusions = [classmap_exclusion(s) for s in
+                  path_list(autoload.get("exclude-from-classmap", []), "exclude-from-classmap")]
     files = set()
-    for name in paths:
-        path = root / name
+
+    def collect(path, exclude=()):
         if path.is_file():
-            files.add(path)
+            candidates = [path]
         elif path.is_dir():
-            files.update(p for p in path.rglob("*") if p.suffix in EXTENSIONS and p.is_file())
+            candidates = (p for p in path.rglob("*") if p.suffix in EXTENSIONS and p.is_file())
         else:
-            raise ValueError(f"composer.json autoload path {name!r} does not exist")
+            raise ValueError(f"composer.json autoload path {str(path)!r} does not exist")
+        for candidate in candidates:
+            if not any(pattern.match(candidate.relative_to(root).as_posix()) for pattern in exclude):
+                files.add(candidate)
+
+    for name in paths:
+        collect(root / name)
+    for name in classmap:
+        if Path(name).is_absolute():
+            raise ValueError("composer.json classmap paths must be relative to the package")
+        matches = list(root.glob(name)) if "*" in name else [root / name]
+        if not matches:
+            raise ValueError(f"composer.json classmap pattern {name!r} matched no paths")
+        for match in matches:
+            collect(match, exclusions)
     return sorted(files)
 
 
@@ -87,19 +123,24 @@ def route_units(path):
     """Laravel `route:list --json` (a list) or Symfony `debug:router --format=json` (an object)."""
     data = read_json(path)
     if isinstance(data, dict):
-        routes = [(r.get("method"), r.get("host"), r.get("path")) for r in data.values()]
+        routes, host_key, uri_key = data.values(), "host", "path"
     elif isinstance(data, list):
-        routes = [(r.get("method"), r.get("domain"), r.get("uri")) for r in data]
+        routes, host_key, uri_key = data, "domain", "uri"
     else:
         raise ValueError(f"{path}: expected a route list or object")
     units = set()
-    for method, host, uri in routes:
-        if not isinstance(method, str) or not isinstance(uri, str):
+    for index, route in enumerate(routes, 1):
+        if not isinstance(route, dict):
+            raise ValueError(f"{path}: route {index} must be an object")
+        method, host, uri = route.get("method"), route.get(host_key), route.get(uri_key)
+        if not valid_label(method) or not valid_label(uri):
             raise ValueError(f"{path}: every route needs a method and a URI")
         host = "" if host in (None, "", "ANY") else host
+        if host != "" and not valid_label(host):
+            raise ValueError(f"{path}: invalid host on route {index}")
         methods = method.upper().split("|")
-        if "GET" in methods and "HEAD" in methods:
-            methods.remove("HEAD")  # Laravel adds HEAD to every GET route
+        if not all(re.fullmatch(r"[A-Z]+", m) for m in methods):
+            raise ValueError(f"{path}: invalid method on route {index}")
         units.update(f"{m} {host}/{uri.lstrip('/')}" for m in methods)
     return units
 
@@ -108,28 +149,38 @@ def previous_cases(path):
     data = read_json(path)
     if not isinstance(data, dict) or not isinstance(data.get("units"), dict):
         raise ValueError(f"{path}: expected a coverage inventory with units")
-    if not all(isinstance(cases, list) for cases in data["units"].values()):
-        raise ValueError(f"{path}: every unit needs a list of cases")
+    for unit, cases in data["units"].items():
+        if not valid_label(unit) or not isinstance(cases, list) or not all(valid_label(c) for c in cases):
+            raise ValueError(f"{path}: every unit needs a name and a list of nonempty case names")
+        if len(set(cases)) != len(cases):
+            raise ValueError(f"{path}: repeated case name for {unit}")
     return data["units"]
 
 
 def draft(revision, source=None, routes=None, previous=None, skip=()):
+    def skipped(unit):
+        return any(fnmatchcase(unit, pattern) for pattern in skip)
+
+    old = previous_cases(previous) if previous else {}
+    # A partial refresh cannot tell whether a unit from the other input was removed.
+    for supplied, pattern, flag in ((source, CODE_UNIT, "--source"), (routes, ROUTE_UNIT, "--routes")):
+        if not supplied and any(pattern.match(u) and not skipped(u) for u in old):
+            raise ValueError(f"include {flag} to refresh all units in the previous inventory")
+
     units = set()
     if source:
         units |= source_units(Path(source))
     if routes:
         units |= route_units(routes)
-    def skipped(unit):
-        return any(fnmatchcase(unit, pattern) for pattern in skip)
-
+    units |= {u for u in old if not CODE_UNIT.match(u) and not ROUTE_UNIT.match(u)}
     left_out = {u for u in units if skipped(u)}
     units -= left_out
-    old = previous_cases(previous) if previous else {}
-    units |= {u for u in old if not GENERATED.match(u)}
     inventory = {"php_revision": revision,
                  "units": {u: old.get(u, []) for u in sorted(units)}}
     new = [u for u in sorted(units) if not old.get(u)]
     gone = sorted(u for u in old if u not in units and not skipped(u))
+    if not units and not gone:
+        raise ValueError("no units found after applying the inventory filters")
     return inventory, new, gone, len(left_out)
 
 
@@ -147,21 +198,22 @@ def demo():
     fixtures = HERE / "fixtures"
     inventory, new, gone, skipped = draft(
         "warehouse-2", fixtures / "project", fixtures / "routes.json",
-        fixtures / "previous.json", ["GET /"])
+        fixtures / "previous.json", ["GET /", "HEAD /"])
     expected_new = [
+        "HEAD /api/shelves/{shelf}",
         "PATCH /api/shelves/{shelf}", "POST admin.example.test/reindex", "PUT /api/shelves/{shelf}",
         "class:Warehouse\\ShelfMissing", "function:Warehouse\\format_weight",
         "method:Warehouse\\Bin::isFull", "method:Warehouse\\Concerns\\Counts::count",
         "method:Warehouse\\Factory::make", "method:Warehouse\\Shelf::__construct",
         "method:Warehouse\\Shelf::legacyCode", "method:Warehouse\\Shelf::list",
         "method:Warehouse\\Shelf::parse", "method:Warehouse\\Status::label"]
-    if (new != expected_new or skipped != 1 or len(inventory["units"]) != 16
+    if (new != expected_new or skipped != 2 or len(inventory["units"]) != 17
             or inventory["units"].get("cli:restock") != ["empty shelf", "full shelf"]
             or gone != ["DELETE /api/shelves/{shelf}", "method:Warehouse\\Shelf::oldName"]):
         print("FAIL  unexpected inventory from the sample project")
         return 1
-    print("PASS  found 11 public methods, classes and functions and 4 routes")
-    print("PASS  kept the declared cases of 3 units, including a command, and listed 13 that need cases")
+    print("PASS  found 11 public methods, classes and functions and 5 route units after exclusions")
+    print("PASS  kept the declared cases of 3 units, including a command, and listed 14 that need cases")
     print("PASS  reported 2 declared units that no longer exist in PHP")
     print("PASS  left out private and protected methods, interfaces, test code and anonymous classes")
     return 0
@@ -180,7 +232,7 @@ def main(argv):
     try:
         if args.demo:
             return demo()
-        if not args.revision or not args.revision.strip():
+        if not valid_label(args.revision):
             raise ValueError("give --revision")
         if not (args.source or args.routes):
             raise ValueError("give --source, --routes or both")

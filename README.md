@@ -17,6 +17,9 @@ Move a **PHP project to Rust** one function, command, endpoint, or background jo
 | Command-line tool | A discount starts at eleven items instead of ten. | [Run PHP and Rust side by side](checks/cli/README.md) |
 | Queue worker | A retry reserved one item but issued two receipts. | [Compare effects](checks/effects/README.md) |
 | Shared catalog | A cached description appears in the wrong language. | [Check application rules](checks/policies/README.md) |
+| Database | A stock update lost its row lock. | [Compare SQL statements](checks/queries/README.md) |
+| PHP codebase | A helper or a package route never made it into the test plan. | [Draft an inventory](checks/inventory/README.md) |
+| Composer dependencies | A package chosen for translation has license terms to review. | [Check license declarations](checks/licenses/README.md) |
 | Whole application | A request still passes because PHP handled it. | [Review migration coverage](checks/coverage/README.md) |
 
 ## Quick start
@@ -78,7 +81,7 @@ The workflow works with plain PHP and frameworks such as Laravel, Lumen, and Sym
 python3 scripts/verify.py
 ```
 
-This runs the bundled demos and tests, including intentionally incorrect examples. It uses Python, PHP CLI, and `rustc`. The HTTP tests run on loopback. GitHub submission tests use simulated responses. To run just one checker, see the relevant guide above.
+The full suite needs Python 3.9+, PHP CLI 8.1+ with the tokenizer extension, and `rustc` 1.58+. It runs the bundled demos and tests, including intentionally incorrect examples. The HTTP tests run on loopback. GitHub submission tests use simulated responses. To run just one checker, see the relevant guide above.
 
 ## Optional contributions
 
