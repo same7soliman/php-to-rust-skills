@@ -1,0 +1,16 @@
+{
+  "_readme": ["Synthetic lock file for the license check demo. The packages do not exist."],
+  "content-hash": "00000000000000000000000000000000",
+  "packages": [
+    {"name": "acme/money", "version": "2.1.0", "license": ["MIT"]},
+    {"name": "acme/sanitizer", "version": "4.19.1", "license": ["LGPL-2.1-or-later"]},
+    {"name": "acme/dual", "version": "1.0.0", "license": ["GPL-3.0-only", "MIT"]},
+    {"name": "acme/pdf", "version": "3.2.0", "license": "(LGPL-2.1-only and MIT)"},
+    {"name": "acme/report", "version": "0.9.0", "license": ["GPL-3.0-or-later"]},
+    {"name": "acme/billing", "version": "5.0.0", "license": ["proprietary"]},
+    {"name": "acme/mystery", "version": "1.2.3"}
+  ],
+  "packages-dev": [
+    {"name": "acme/test-tools", "version": "9.0.0", "license": ["GPL-2.0-or-later"]}
+  ]
+}

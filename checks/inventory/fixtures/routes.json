@@ -1,0 +1,6 @@
+[
+  {"domain": null, "method": "GET|HEAD", "uri": "/", "name": null, "action": "Closure", "middleware": ["web"]},
+  {"domain": null, "method": "GET|HEAD", "uri": "api/shelves/{shelf}", "name": "shelves.show", "action": "ShelfController@show", "middleware": ["api"]},
+  {"domain": null, "method": "PUT|PATCH", "uri": "api/shelves/{shelf}", "name": "shelves.update", "action": "ShelfController@update", "middleware": ["api"]},
+  {"domain": "admin.example.test", "method": "POST", "uri": "reindex", "name": null, "action": "ReindexController", "middleware": ["web", "auth"]}
+]

@@ -17,6 +17,8 @@ For this contract, check the final state after both transactions settle.
 
 Either customer may win. Match the relationships within each run. Comparing literal reservation IDs across runs can hide a duplicate or flag a harmless difference.
 
+A single request can also show the cause before any race does. [Compare its statement shapes](../checks/queries/README.md) to find a missing `FOR UPDATE`, a changed lock order or a filter the framework added.
+
 ## Test the boundary of a commit
 
 1. Stop a test transaction after decrementing the seat count and before inserting the reservation. Roll it back. A fresh connection should see the original seat and no reservation or event.

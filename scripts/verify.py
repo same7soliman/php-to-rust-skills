@@ -7,7 +7,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("cli", "coverage", "effects", "policies")
+CHECKS = ("cli", "coverage", "effects", "inventory", "licenses", "policies", "queries")
 
 
 def main():
