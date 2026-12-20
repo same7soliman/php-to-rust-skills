@@ -35,7 +35,7 @@ Keep the export in a private workspace. Check support for the last two options b
 
 For a reusable comparison, group each entry by **domain, method and URI**. Preserve the original snapshot as well. Two tenants can use the same path on different domains. A new middleware rule can change the contract without changing the route count. Include implicit HEAD behavior where the framework supplies it. Test an unmatched path and an unsupported method as separate cases.
 
-Inventory console commands, scheduled invocations, queue consumers and any tasks started by deployment configuration. Assign a stable unit ID to each supported entry point in the [coverage inventory](../checks/coverage/README.md). Re-export and compare after each upstream change. A new route, a moved handler and a dropped authorization step all require different follow-up.
+Inventory console commands, scheduled invocations, queue consumers and any tasks started by deployment configuration. Assign a stable unit ID to each supported entry point in the [coverage inventory](../checks/coverage/README.md). The [inventory draft](../checks/inventory/README.md) lists routes, public methods and autoloaded functions, keeps declared cases and reports what appeared or disappeared. Re-export and compare after each upstream change. A new route, a moved handler and a dropped authorization step all require different follow-up.
 
 ### Compare schema metadata before building fixtures
 

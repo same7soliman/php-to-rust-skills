@@ -12,7 +12,7 @@ Start with what callers depend on. A compatible port of a formatter may need one
 1. Identify the requested deliverable. For a plan or review, return the analysis without starting a rewrite. For an implementation, work in the requested repository and follow its build and test conventions.
 2. Find the actual entry point and one caller. Inspect the PHP runtime, extensions, framework version, locale, time zone, storage, and dependencies that can affect this path. Record the source revision or a snapshot identifier. Ask only about decisions the project cannot answer.
 3. Before running project code, understand what it can change and [isolate the test environment](references/start.md#isolate-the-test-environment). Use synthetic inputs, isolated stores, temporary files, and local substitutes for external services. Keep live traffic, deployment, and real deliveries outside local tests.
-4. For an application, [inventory its entry points and schemas](references/start.md#day-one-inventory) before estimating coverage. Compare the loaded router, active settings, and database metadata with the isolated fixtures. For external integrations, [request sanitized success and refusal examples](references/workers.md#ask-for-integration-examples-at-kickoff) at kickoff. For a single function, use its actual callers and inputs.
+4. For an application, [inventory its entry points and schemas](references/start.md#day-one-inventory) before estimating coverage, and [draft the unit list](checks/inventory/README.md) from the source and router. Compare the loaded router, active settings, and database metadata with the isolated fixtures. Before translating a Composer package, [check its license](checks/licenses/README.md). For external integrations, [request sanitized success and refusal examples](references/workers.md#ask-for-integration-examples-at-kickoff) at kickoff. For a single function, use its actual callers and inputs.
 5. Choose one observable unit. Record an ordinary case, a boundary case, and a failure from PHP in an isolated fixture. Capture returned data or errors **and** state changes. Include a retry if the operation has a lasting effect. Keep a separate expectation for each business rule where both implementations could be wrong.
 
 ## Pick a path
@@ -24,7 +24,7 @@ Follow links relative to this file. Read the relevant guide, then the applicable
 | Function, method, or library | [Library contracts](guides/library.md) | Input types, return types, exceptions, mutated arguments |
 | CLI or scheduled command | [Commands](guides/cli.md) · [CLI runner](checks/cli/README.md) | stdout, stderr, exit status, output files |
 | HTTP API | [Caller matrix](guides/http.md#caller-permissions) · [HTTP comparison](references/proof.md) | Caller permissions, status, headers, body, durable effects |
-| Database or cache | [Transactions](guides/transactions.md) · [Cache](guides/cache.md) | Reads after writes, rollback, expiration, concurrent outcomes |
+| Database or cache | [Transactions](guides/transactions.md) · [Cache](guides/cache.md) · [Statement shapes](checks/queries/README.md) | Reads after writes, rollback, expiration, concurrent outcomes, filters and locks per statement |
 | Worker or scheduler | [Jobs](references/workers.md) · [Effect checks](checks/effects/README.md) | Redelivery, restart, committed results |
 | Import, export, or stream | [Files](guides/files.md) · [Reports](guides/reports.md) · [Streams](guides/streams.md) | Encoding, record boundaries, totals, interrupted output |
 | Application rules | [Policy checks](checks/policies/README.md) | Declared expectations for visibility, retention, and audit outcomes |
@@ -45,6 +45,8 @@ Run commands from the skill directory, passing absolute paths to project fixture
 - `python3 scripts/twin.py --demo` compares two HTTP replies offline. For local services, inspect `--example` and read [comparison rules](references/proof.md) before supplying a trusted plan.
 - `python3 checks/cli/check.py --demo` runs real PHP and Rust programs. It needs PHP and rustc.
 - `python3 checks/effects/check.py --demo` and `python3 checks/policies/check.py --demo` check observations from fixtures.
+- `python3 checks/queries/check.py --demo` compares the SQL one request sent on each side. Capture it only on a disposable database.
+- `python3 checks/inventory/check.py --demo` drafts the unit list with PHP's tokenizer, and `python3 checks/licenses/check.py --demo` reads Composer's license records.
 - For multi-unit work, [track coverage](checks/coverage/README.md) against the source revision. Use [a handoff brief](references/start.md) when multiple contributors share the port.
 
 ## Report the result

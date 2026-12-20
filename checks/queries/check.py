@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Compare the SQL one request ran on PHP and on Rust by statement shape, not by text."""
+
+from collections import Counter
+import difflib
+from pathlib import Path
+import re
+import sys
+
+HERE = Path(__file__).resolve().parent
+# PHP opens a connection per request and a Rust pool does not, so session setup is left out.
+# Compare session settings once, as references/traps.md describes.
+SETUP = re.compile(r"(set|show|use)\b|select (@@|version\(\)|database\(\)|connection_id\(\))")
+TRANSACTION = [
+    (re.compile(r"(begin|start transaction)\b"), "begin"),
+    (re.compile(r"commit\b"), "commit"),
+    (re.compile(r"rollback to\b"), "rollback to savepoint"),
+    (re.compile(r"rollback\b"), "rollback"),
+    (re.compile(r"release savepoint\b"), "release savepoint"),
+    (re.compile(r"savepoint\b"), "savepoint"),
+]
+OPERATOR = r"(?:<=>|<=|>=|<>|!=|=|<|>|\bnot (?:in|like|between)\b|\bin\b|\bis\b|\blike\b|\bbetween\b)"
+COLUMN = re.compile(r"([a-z_][\w$]*(?:\.[a-z_][\w$]*)?) ?" + OPERATOR)
+KEYWORDS = {"and", "or", "not", "on", "when", "then", "else", "case", "end", "null", "exists"}
+
+
+def normalize(line):
+    # Undo the escapes mysql --batch prints: \n, \t, \0 and a doubled backslash.
+    sql = re.sub(r"\\([nt0\\])", lambda m: {"n": " ", "t": " ", "0": ""}.get(m.group(1), "\\"), line)
+    sql = re.sub(r"/\*.*?\*/", " ", sql)
+    sql = re.sub(r"'(?:[^'\\]|\\.|'')*'", "?", sql)
+    sql = re.sub(r"[`\"]", "", sql)
+    sql = re.sub(r"\$\d+|\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b", "?", sql, flags=re.I)
+    return " ".join(sql.lower().split())
+
+
+def shape(sql):
+    """Kind, tables, filtered columns and lock clause. Values and column order are left out."""
+    for pattern, name in TRANSACTION:
+        if pattern.match(sql):
+            return name, True
+    kind = sql.split(" ", 1)[0]
+    kind = "select" if kind == "with" else kind
+    target = re.match(r"(?:update(?: low_priority| ignore)* |(?:insert|replace)\b.*?\binto )([\w$.]+)", sql)
+    tables = set(re.findall(r"\b(?:from|join) ([a-z_][\w$.]*)", sql))
+    tables |= {target.group(1)} if target else set()
+    tables = {t.split(".")[-1] for t in tables}
+    lock = re.search(r"\b(for update|for share|lock in share mode)\b(.*)", sql)
+    where = re.split(r"\bwhere\b", sql[:lock.start()] if lock else sql, maxsplit=1)
+    columns = {c.split(".")[-1] for c in COLUMN.findall(where[1])} - KEYWORDS if len(where) == 2 else set()
+    text = f"{kind} {', '.join(sorted(tables)) or '-'} [{', '.join(sorted(columns))}]"
+    if lock:
+        text += " for share" if "share" in lock.group(1) else " for update"
+        text += "".join(f" {w}" for w in ("nowait", "skip locked") if w in lock.group(2))
+    # Writes, locks and anything unusual keep their order: it decides lock waits and deadlocks.
+    return text, kind != "select" or bool(lock)
+
+
+def read(path):
+    statements = [normalize(line) for line in Path(path).read_text(encoding="utf-8").splitlines()]
+    statements = [s for s in statements if s]
+    setup = [s for s in statements if SETUP.match(s)]
+    shapes = [shape(s) for s in statements if not SETUP.match(s)]
+    return {"total": len(statements), "setup": len(setup),
+            "ordered": [text for text, ordered in shapes if ordered],
+            "reads": Counter(text for text, ordered in shapes if not ordered)}
+
+
+def compare(php_path, rust_path):
+    php, rust = read(php_path), read(rust_path)
+    if php["total"] - php["setup"] + rust["total"] - rust["setup"] == 0:
+        raise ValueError("no statements on either side: check the capture before comparing")
+    issues = []
+    for signature in sorted(php["reads"].keys() | rust["reads"].keys()):
+        if php["reads"][signature] != rust["reads"][signature]:
+            issues.append(f"reads  {signature}: PHP {php['reads'][signature]}, Rust {rust['reads'][signature]}")
+    matcher = difflib.SequenceMatcher(a=php["ordered"], b=rust["ordered"], autojunk=False)
+    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+        if op == "equal":
+            continue
+        issues += [f"order  PHP #{i + 1} missing in Rust: {php['ordered'][i]}" for i in range(i1, i2)]
+        issues += [f"order  Rust #{j + 1} extra: {rust['ordered'][j]}" for j in range(j1, j2)]
+    return php, rust, issues
+
+
+def summary(php, rust):
+    return (f"PHP {php['total']} statements, Rust {rust['total']} "
+            f"(session setup left out: PHP {php['setup']}, Rust {rust['setup']})")
+
+
+def demo():
+    fixtures = HERE / "fixtures"
+    _, _, same = compare(fixtures / "php.sql", fixtures / "rust-fixed.sql")
+    _, _, drift = compare(fixtures / "php.sql", fixtures / "rust.sql")
+    expected = [
+        "reads  select labels [item_id]: PHP 1, Rust 3",
+        "reads  select shelves [account_id, deleted_at, id]: PHP 1, Rust 0",
+        "reads  select shelves [account_id, id]: PHP 0, Rust 1",
+        "order  PHP #2 missing in Rust: select stock [shelf_id, sku] for update",
+        "order  PHP #3 missing in Rust: select stock [shelf_id, sku] for update",
+        "order  PHP #4 missing in Rust: update stock [id]",
+        "order  PHP #5 missing in Rust: update stock [id]",
+        "order  Rust #2 extra: update stock [shelf_id, sku]",
+        "order  Rust #3 extra: update stock [shelf_id, sku]",
+    ]
+    if same or drift != expected:
+        print("FAIL  unexpected comparison of the sample statements")
+        return 1
+    print("PASS  same shapes despite different values, quoting, placeholders and line breaks")
+    print("PASS  detected an N+1 read: labels loaded once in PHP, three times in Rust")
+    print("PASS  detected a missing soft-delete filter on shelves")
+    print("PASS  detected missing row locks before the stock updates")
+    return 0
+
+
+def main(args):
+    if args in (["--help"], ["-h"]) or len(args) not in (1, 2) or (len(args) == 1) != (args[0] == "--demo"):
+        print("Usage: python3 check.py --demo | PHP.sql RUST.sql")
+        return 0 if args in (["--help"], ["-h"]) else 2
+    if args == ["--demo"]:
+        return demo()
+    try:
+        php, rust, issues = compare(*args)
+    except (OSError, UnicodeError):
+        print("Cannot read both inputs as UTF-8 text.", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"Invalid input: {exc}", file=sys.stderr)
+        return 2
+    print(summary(php, rust))
+    for issue in issues:
+        print(f"DIFF  {issue}")
+    print(f"{len(issues)} differences" if issues else "PASS  same statement shapes")
+    return int(bool(issues))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

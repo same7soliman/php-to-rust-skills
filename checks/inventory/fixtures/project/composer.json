@@ -1,0 +1,11 @@
+{
+  "name": "example/warehouse",
+  "description": "Synthetic project for the inventory demo",
+  "autoload": {
+    "psr-4": {"Warehouse\\": "src/"},
+    "files": ["lib/helpers.php"]
+  },
+  "autoload-dev": {
+    "psr-4": {"Warehouse\\Tests\\": "tests/"}
+  }
+}

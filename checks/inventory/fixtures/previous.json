@@ -1,0 +1,10 @@
+{
+  "php_revision": "warehouse-1",
+  "units": {
+    "GET /api/shelves/{shelf}": ["found", "missing shelf", "other account"],
+    "DELETE /api/shelves/{shelf}": ["removed"],
+    "method:Warehouse\\Shelf::label": ["plain code", "lowercase code"],
+    "method:Warehouse\\Shelf::oldName": ["renamed in PHP"],
+    "cli:restock": ["empty shelf", "full shelf"]
+  }
+}
