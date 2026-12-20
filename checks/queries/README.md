@@ -58,7 +58,9 @@ Investigate each difference. For example, a single conditional `UPDATE` may safe
 
 The checker uses text patterns to compare statement kind, schema-qualified table names, filtered column names and lock clauses. It reads past common `WITH` definitions to identify the outer operation. Writes, locking reads and transaction statements keep their order. Ordinary reads may arrive in any order.
 
-Each locking clause keeps its mode, `OF` targets and wait policy. For example, changing `FOR UPDATE OF stock` to `FOR UPDATE OF orders` changes the result even if both tables appear in the join. The checker compares the target names as written, so review changes in table aliases manually.
+The checker recognizes columns on either side of comparisons such as `id = ?` and `? = id`. For explicit joins it keeps the qualifier, so `orders.tenant_id` and `items.tenant_id` produce different results. Check alias changes manually. The checker does not resolve aliases or compare join conditions.
+
+Each locking clause keeps its mode, `OF` targets and wait policy. For example, changing `FOR UPDATE OF stock` to `FOR UPDATE OF orders` changes the result even if both tables appear in the join.
 
 Use simple identifiers with MySQL backticks where needed. Prefer placeholders or single quotes for values. Ambiguous quoting modes, complex multi-table writes, unusual identifiers and stored routines need separate review.
 

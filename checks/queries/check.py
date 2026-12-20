@@ -9,24 +9,27 @@ import re
 import sys
 
 HERE = Path(__file__).resolve().parent
-# PHP opens a connection per request and a Rust pool does not, so session setup is left out.
-# Compare session settings once, as references/traps.md describes.
-SETUP = re.compile(r"(set|show|use)\b|select (@@|version\(\)|database\(\)|connection_id\(\))")
 TRANSACTION = [
     (re.compile(r"(begin|start transaction)\b"), "begin"),
     (re.compile(r"commit\b"), "commit"),
     (re.compile(r"rollback\b"), "rollback"),
 ]
-OPERATOR = r"(?:<=>|<=|>=|<>|!=|=|<|>|\bnot (?:in|like|between)\b|\bin\b|\bis\b|\blike\b|\bbetween\b)"
+COMPARISON = r"(?:<=>|<=|>=|<>|!=|=|<|>)"
+OPERATOR = rf"(?:{COMPARISON}|\bnot (?:in|like|between)\b|\bin\b|\bis\b|\blike\b|\bbetween\b)"
 IDENT = r"(?:[a-z_][\w$]*|`[a-z_][\w$]*`)"
 SAVEPOINT = re.compile(r"(savepoint|release savepoint|rollback(?: work)? to(?: savepoint)?)\b")
 QUALIFIED = rf"{IDENT}(?:\.{IDENT})*"
+# Compare session settings separately. A SELECT that also reads application data stays in the trace.
+SESSION_VALUE = rf"(?:@@{QUALIFIED}|(?:version|database|connection_id)\(\))"
+SETUP = re.compile(rf"(?:set|show|use)\b|select {SESSION_VALUE}(?: *, *{SESSION_VALUE})* *;?$")
 COLUMN = re.compile(rf"(?<![\w`$])({QUALIFIED}) ?" + OPERATOR)
+RIGHT_COLUMN = re.compile(rf"{COMPARISON} ?({QUALIFIED})(?![\w`$])")
 LOCK = re.compile(
     r"\b(for update|for share|lock in share mode)\b"
     rf"(?: of ({QUALIFIED}(?: *, *{QUALIFIED})*))?"
     r"(?: (nowait|skip locked)\b)?")
-KEYWORDS = {"and", "or", "not", "on", "when", "then", "else", "case", "end", "null", "exists"}
+KEYWORDS = {"and", "or", "not", "on", "when", "then", "else", "case", "end", "null", "exists",
+            "true", "false", "unknown"}
 TOKEN = re.compile(
     r"""'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`"""
     r"""|/\*.*?\*/|--(?=\s|$)[^\n]*|#[^\n]*|/\*|['"`]""", re.S)
@@ -95,9 +98,14 @@ def operation(sql):
 def filters(sql):
     # Grouped predicates inherit WHERE, nested queries start their own clauses.
     active, columns, start = [False], set(), 0
+
+    def collect(fragment):
+        columns.update(COLUMN.findall(fragment))
+        columns.update(RIGHT_COLUMN.findall(fragment))
+
     for token in CLAUSE.finditer(sql):
         if active[-1]:
-            columns.update(COLUMN.findall(sql[start:token.start()]))
+            collect(sql[start:token.start()])
         start = token.end()
         if token.group() == "(":
             active.append(active[-1])
@@ -110,9 +118,10 @@ def filters(sql):
     if len(active) != 1:
         raise ValueError("unbalanced parentheses")
     if active[-1]:
-        columns.update(COLUMN.findall(sql[start:]))
-    names = {c.split(".")[-1] for c in columns} - KEYWORDS
-    return {name.strip("`") for name in names}
+        collect(sql[start:])
+    # A single table may be qualified on only one side. A join needs the owner.
+    joined = re.search(r"\bjoin ", sql)
+    return {(c if joined else c.split(".")[-1]).replace("`", "") for c in columns - KEYWORDS}
 
 
 def shape(sql):

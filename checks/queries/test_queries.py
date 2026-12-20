@@ -129,6 +129,25 @@ class QueryTests(unittest.TestCase):
                         ["select * from t where id = 2"], 0)
         self.assertIn("session setup left out: PHP 2, Rust 0", out)
 
+    def test_only_standalone_session_reads_are_ignored(self):
+        base = ["select * from stock"]
+        self.pair(["select version(), @@session.time_zone;", "select connection_id()"] + base, base, 0)
+        for read in ("select version(), id from items", "select @@session.time_zone from items",
+                     "select database() from items where enabled = 1", "select connection_id(), id from items"):
+            with self.subTest(read=read):
+                self.assertIn("select items", self.pair(base + [read], base, 1))
+
+    def test_compared_columns_on_either_side(self):
+        base = "select * from t"
+        self.pair([base + " where 1=id"], [base], 1)
+        self.pair([base + " where 1=id and ? < `price`"], [base + " where id=? and price>2"], 0)
+        self.pair([base + " where a=b"], [base + " where a=c"], 1)
+
+    def test_join_predicate_keeps_the_owner_of_the_column(self):
+        base = "select * from items i join orders o on o.id=i.order_id where "
+        self.pair([base + "i.tenant_id = 1"], [base + "o.tenant_id = 1"], 1)
+        self.pair([base + "1=`i`.`tenant_id`"], [base + "i.tenant_id = ?"], 0)
+
     def test_comments_and_quoted_values_do_not_create_filters_or_locks(self):
         base = "select * from items where label = ?"
         for literal in ('"for update"', "'/*'", "'# -- text'", '"it""s for update"'):
