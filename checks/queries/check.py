@@ -20,13 +20,19 @@ TRANSACTION = [
     (re.compile(r"savepoint\b"), "savepoint"),
 ]
 OPERATOR = r"(?:<=>|<=|>=|<>|!=|=|<|>|\bnot (?:in|like|between)\b|\bin\b|\bis\b|\blike\b|\bbetween\b)"
-COLUMN = re.compile(r"([a-z_][\w$]*(?:\.[a-z_][\w$]*)?) ?" + OPERATOR)
+IDENT = r"(?:[a-z_][\w$]*|`[a-z_][\w$]*`)"
+QUALIFIED = rf"{IDENT}(?:\.{IDENT})*"
+COLUMN = re.compile(rf"(?<![\w`$])({QUALIFIED}) ?" + OPERATOR)
+LOCK = re.compile(
+    r"\b(for update|for share|lock in share mode)\b"
+    rf"(?: of ({QUALIFIED}(?: *, *{QUALIFIED})*))?"
+    r"(?: (nowait|skip locked)\b)?")
 KEYWORDS = {"and", "or", "not", "on", "when", "then", "else", "case", "end", "null", "exists"}
 TOKEN = re.compile(
     r"""'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`"""
     r"""|/\*.*?\*/|--(?=\s|$)[^\n]*|#[^\n]*|/\*|['"`]""", re.S)
 CLAUSE = re.compile(
-    r"[()]|\b(?:where|select|order by|group by|having|limit|window|union|intersect|except"
+    r"[()]|(?<![`.])\b(?:where|select|order by|group by|having|limit|window|union|intersect|except"
     r"|for update|for share|lock in share mode|returning|on duplicate key update)\b")
 
 
@@ -43,11 +49,12 @@ def replace_token(match):
         before, after = match.string[:match.start()], match.string[match.end():]
         if (re.search(r"\b(?:from|join|into|update)\s*$", before, re.I)
                 or re.match(r"\s*" + OPERATOR, after, re.I)):
-            return token[1:-1]
+            return "`" + token[1:-1] + "`"
     if token.startswith("`"):
         if not re.fullmatch(r"[a-zA-Z_][\w$]*", token[1:-1]):
             raise ValueError("unsupported quoted identifier")
-        return token[1:-1]
+        # Keep the quotes until after parsing so `limit` never ends a WHERE clause.
+        return token
     return "?"
 
 
@@ -66,7 +73,7 @@ def operation(sql):
         return sql
     rest = re.sub(r"^with (?:recursive )?", "", sql)
     while True:
-        head = re.match(r"[a-z_][\w$]* *(?:\([^()]*\) *)?as *\(", rest)
+        head = re.match(IDENT + r" *(?:\([^()]*\) *)?as *\(", rest)
         if not head:
             raise ValueError("unsupported WITH clause")
         depth = 1
@@ -106,7 +113,8 @@ def filters(sql):
         raise ValueError("unbalanced parentheses")
     if active[-1]:
         columns.update(COLUMN.findall(sql[start:]))
-    return {c.split(".")[-1] for c in columns} - KEYWORDS
+    names = {c.split(".")[-1] for c in columns} - KEYWORDS
+    return {name.strip("`") for name in names}
 
 
 def shape(sql):
@@ -116,21 +124,26 @@ def shape(sql):
             return name, True
     main = operation(sql)
     kind = main.split(" ", 1)[0]
-    target = re.match(r"(?:update(?: low_priority| ignore)* |delete from |(?:insert|replace)\b.*?\binto )([\w$.]+)", main)
+    target = re.match(r"(?:update(?: low_priority| ignore)* |delete from |(?:insert|replace)\b.*?\binto )"
+                      rf"({QUALIFIED})", main)
     if main != sql and kind != "select" and not target:
         raise ValueError("unsupported write target after WITH")
-    tables = set(re.findall(r"\b(?:from|join) ([a-z_][\w$.]*)", sql))
+    tables = {t.replace("`", "") for t in re.findall(rf"\b(?:from|join) ({QUALIFIED})", sql)}
     # Place the write target first so reversing a source and destination differs.
     names = sorted(tables)
     if target:
-        names = [target.group(1)] + sorted(tables - {target.group(1)})
-    lock = re.search(r"\b(for update|for share|lock in share mode)\b(.*)", sql)
+        destination = target.group(1).replace("`", "")
+        names = [destination] + sorted(tables - {destination})
+    locks = LOCK.findall(sql)
     text = f"{kind} {', '.join(names) or '-'} [{', '.join(sorted(filters(sql)))}]"
-    if lock:
-        text += " for share" if "share" in lock.group(1) else " for update"
-        text += "".join(f" {w}" for w in ("nowait", "skip locked") if w in lock.group(2))
+    for mode, targets, wait in locks:
+        text += " for share" if "share" in mode else " for update"
+        if targets:
+            text += " of " + ", ".join(t.strip().replace("`", "") for t in targets.split(","))
+        if wait:
+            text += " " + wait
     # Writes, locks and anything unusual keep their order: it decides lock waits and deadlocks.
-    return text, kind != "select" or bool(lock)
+    return text, kind != "select" or bool(locks)
 
 
 def read(path):

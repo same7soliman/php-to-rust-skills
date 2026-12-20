@@ -29,7 +29,11 @@ python3 checks/inventory/check.py --revision "$(git -C ../app rev-parse --short 
 | `class:Warehouse\ShelfMissing` | A class, trait or enum with no public method of its own, such as an exception. |
 | `function:Warehouse\format_weight` | A function declared in an autoloaded file. |
 
+Route exports use `|` to separate methods. An export of `VERSION-CONTROL|M-SEARCH|READ2` produces three units. The scanner accepts ASCII HTTP method tokens and normalizes names to uppercase.
+
 The source comes from the `autoload` section of `composer.json`. Private and protected methods, abstract methods, interfaces, anonymous classes and `autoload-dev` are left out. PHP's tokenizer reads the files, so no project code runs. A file that does not parse under this PHP version stops the draft with its line number.
+
+In PSR-4 or PSR-0 mappings, an empty directory string (`""`) means the package root, including inside a list of directories. A root scan skips the top-level `vendor/` and `.git/` directories. Other autoload path lists require nonempty entries.
 
 For classmaps, the scanner expands package-relative patterns such as `modules/*/src/` and applies `exclude-from-classmap` to those files. An exclusion such as `/modules/*/src/Tests/` removes that subtree. Direct `files` entries and PSR source directories are scanned independently. If those directories also contain tests or generated code, review the draft and filter unwanted units with `--skip`.
 

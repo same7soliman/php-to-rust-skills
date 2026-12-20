@@ -52,6 +52,27 @@ class QueryTests(unittest.TestCase):
         self.assertIn("PHP #1 missing in Rust: select seats [id] for update skip locked", out)
         self.assertIn("Rust #1 extra: select seats [id] for share", out)
 
+    def test_joined_locks_keep_targets_and_each_wait_policy(self):
+        query = "select * from stock s join orders o on s.id=o.item_id "
+        original = query + "for update of s nowait for share of o skip locked"
+        for changed in ("for update of o nowait for share of s skip locked",
+                        "for update of s nowait for share of s skip locked",
+                        "for update of s skip locked for share of o nowait",
+                        "for update nowait for share of o skip locked"):
+            self.pair([original], [query + changed], 1)
+        self.pair([query + "FOR UPDATE OF `s`, `o` NOWAIT"], [query + "for update of s,o nowait"], 0)
+        self.pair([query + "for update of s,o"], [query + "for update of s"], 1)
+
+    def test_quoted_keywords_are_identifiers_until_the_clause_ends(self):
+        part = "select * from items"
+        full = part + " where `limit` = 10 and account_id = 1 limit 20"
+        self.assertIn("select items [account_id, limit]", self.pair([full], [part], 1))
+        self.pair([full], [part + ' where "limit" = ? and `account_id` = ? limit 5'], 0)
+        self.pair([full], [part + " where `limit` = ?"], 1)
+        self.pair([part + " where items.`select` = ? and `or` = ?"], [part], 1)
+        self.pair(["select * from `app`.`where` where `items`.`limit`=1"],
+                  ["select * from `app`.`where`"], 1)
+
     def test_write_order_matters_and_read_order_does_not(self):
         reads = ["select * from a where id = 1", "select * from b where id = 2"]
         self.pair(reads, reads[::-1], 0)

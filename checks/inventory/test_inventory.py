@@ -81,6 +81,24 @@ class InventoryTests(unittest.TestCase):
             units = json.loads(self.draft("--routes", path, status=1).stdout)["units"]
         self.assertEqual(sorted(units), ["ANY old.example.test/legacy", "GET /shelves/{id}", "HEAD /shelves/{id}"])
 
+    def test_extension_methods_are_classified_during_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            routes, old = Path(tmp) / "routes.json", Path(tmp) / "old.json"
+            methods = ["VERSION-CONTROL", "M-SEARCH", "READ2", "X!#$%&'*+.^_`~"]
+            routes.write_text(json.dumps([{"method": "|".join(methods), "uri": "items"}]), encoding="utf-8")
+            inventory = json.loads(self.draft("--routes", routes, status=1).stdout)
+            self.assertEqual(set(inventory["units"]), {m + " /items" for m in methods})
+            for unit in inventory["units"]:
+                inventory["units"][unit] = ["ordinary"]
+            old.write_text(json.dumps(inventory), encoding="utf-8")
+            partial = self.draft("--source", FIXTURES / "project", "--previous", old, status=2)
+            self.assertIn("--routes", partial.stderr)
+            routes.write_text('[{"method":"read2","uri":"items"}]', encoding="utf-8")
+            refreshed = self.draft("--routes", routes, "--previous", old, status=1)
+            self.assertEqual(json.loads(refreshed.stdout)["units"], {"READ2 /items": ["ordinary"]})
+            self.assertIn("GONE  VERSION-CONTROL /items", refreshed.stderr)
+            self.assertIn("GONE  M-SEARCH /items", refreshed.stderr)
+
     def test_explicit_head_and_manual_skip(self):
         with tempfile.TemporaryDirectory() as tmp:
             routes, old = Path(tmp) / "routes.json", Path(tmp) / "old.json"
@@ -114,6 +132,28 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(sorted(json.loads(result.stdout)["units"]), [
                 "function:A\\lookup", "function:B\\lookup", "method:A\\Box::access", "method:B\\Box::access"])
 
+    def test_empty_psr_directory_maps_to_root_without_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Local.php").write_text("<?php class Local {}", encoding="utf-8")
+            (root / "src").mkdir()
+            (root / "src" / "Nested.php").write_text("<?php class Nested {}", encoding="utf-8")
+            (root / "vendor" / "lib").mkdir(parents=True)
+            (root / "vendor" / "lib" / "Vendor.php").write_text("<?php class Dependency {}", encoding="utf-8")
+            for kind in ("psr-0", "psr-4"):
+                for target in ("", ["src/", ""]):
+                    with self.subTest(kind=kind, target=target):
+                        composer = {"autoload": {kind: {"": target}}}
+                        (root / "composer.json").write_text(json.dumps(composer), encoding="utf-8")
+                        result = self.draft("--source", root, status=1)
+                        self.assertEqual(sorted(json.loads(result.stdout)["units"]),
+                                         ["class:Local", "class:Nested"])
+            for kind in ("classmap", "files", "exclude-from-classmap"):
+                with self.subTest(kind=kind):
+                    composer = {"autoload": {"psr-4": {"": "src/"}, kind: [""]}}
+                    (root / "composer.json").write_text(json.dumps(composer), encoding="utf-8")
+                    self.draft("--source", root, status=2)
+
     def test_invalid_composer_containers(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -129,7 +169,9 @@ class InventoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             routes, old = Path(tmp) / "routes.json", Path(tmp) / "old.json"
             for data in ([], {}, [None], {"route": []}, [{"method": "", "uri": "x"}],
-                         [{"method": "GET|", "uri": "x"}], [{"method": "GET", "uri": "x", "domain": []}]):
+                         [{"method": "GET|", "uri": "x"}], [{"method": "GET", "uri": "x", "domain": []}],
+                         [{"method": "G/ET", "uri": "x"}], [{"method": "GET||HEAD", "uri": "x"}],
+                         [{"method": "\u00df", "uri": "x"}]):
                 with self.subTest(data=data):
                     routes.write_text(json.dumps(data), encoding="utf-8")
                     self.draft("--routes", routes, status=2)

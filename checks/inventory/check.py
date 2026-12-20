@@ -4,6 +4,7 @@
 import argparse
 from fnmatch import fnmatchcase
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -14,7 +15,9 @@ HERE = Path(__file__).resolve().parent
 EXTENSIONS = (".php", ".inc")
 # Names this tool produces. Any other unit, such as cli:import, was declared by hand and is kept.
 CODE_UNIT = re.compile(r"(method|class|trait|enum|function):")
-ROUTE_UNIT = re.compile(r"[A-Z]+ ")
+# HTTP tchar, normalized to uppercase. The export reserves "|" as a separator.
+METHOD = r"[A-Z0-9!#$%&'*+.^_`~-]+"
+ROUTE_UNIT = re.compile(METHOD + " ")
 
 
 def unique_object(pairs):
@@ -38,6 +41,8 @@ def valid_label(value):
 
 
 def path_list(value, kind):
+    if kind in ("psr-4", "psr-0") and isinstance(value, list):
+        value = ["." if p == "" else p for p in value]
     if not isinstance(value, list) or not all(valid_label(p) for p in value):
         raise ValueError(f"composer.json autoload.{kind} must be a list of nonempty paths")
     return value
@@ -72,11 +77,20 @@ def autoload_files(root):
                   path_list(autoload.get("exclude-from-classmap", []), "exclude-from-classmap")]
     files = set()
 
+    def directory_files(path):
+        for parent, dirs, names in os.walk(path):
+            if Path(parent) == root:
+                dirs[:] = [d for d in dirs if d not in ("vendor", ".git")]
+            for name in names:
+                candidate = Path(parent) / name
+                if candidate.suffix in EXTENSIONS and candidate.is_file():
+                    yield candidate
+
     def collect(path, exclude=()):
         if path.is_file():
             candidates = [path]
         elif path.is_dir():
-            candidates = (p for p in path.rglob("*") if p.suffix in EXTENSIONS and p.is_file())
+            candidates = directory_files(path)
         else:
             raise ValueError(f"composer.json autoload path {str(path)!r} does not exist")
         for candidate in candidates:
@@ -139,7 +153,7 @@ def route_units(path):
         if host != "" and not valid_label(host):
             raise ValueError(f"{path}: invalid host on route {index}")
         methods = method.upper().split("|")
-        if not all(re.fullmatch(r"[A-Z]+", m) for m in methods):
+        if not method.isascii() or not all(re.fullmatch(METHOD, m) for m in methods):
             raise ValueError(f"{path}: invalid method on route {index}")
         units.update(f"{m} {host}/{uri.lstrip('/')}" for m in methods)
     return units
