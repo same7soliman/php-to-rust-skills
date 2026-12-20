@@ -2,6 +2,20 @@
 
 Start with a [job rehearsal](../guides/workers.md). Follow a synthetic operation from its trigger through the consumer, durable state, downstream effects and final acknowledgement. A successful enqueue covers only the first step.
 
+## Ask for integration examples at kickoff
+
+Before implementing a response parser, ask each integration owner for approved, sanitized examples of actual responses from existing records. Adapt this request to the operation you are porting.
+
+> Can you share a representative success, a business refusal (including one returned with HTTP 200 if applicable), and a temporary failure or timeout? For asynchronous work, please include the initial acknowledgement and a later receipt. For each case, identify the expected action, relevant headers, typical delay and any missing fields.
+
+Use only examples the owner has cleared for this purpose. Do not capture live traffic, send a test request to the provider or copy original material into the repository. Build a synthetic local fixture for each outcome.
+
+1. Select the fixture by scenario and attempt number. Preserve the status, relevant header names and formats, content type, field types, and distinctions between absent, null and empty values. Replace identifiers consistently so related receipts still match.
+2. Reproduce the delay with a test clock or local stub. For a timeout, withhold the reply past the configured deadline. Record separately whether the stub accepted the operation. For an asynchronous result, deliver the receipt as a separate event.
+3. Mark each behavior as **observed**, **documented** or **simulated**. Label invented timings separately. If an example is missing, record the open question and keep the simulated case out of claims about observed behavior.
+
+For example, a synthetic stock service returns HTTP 200 with `Content-Type: application/json` and `{"accepted":false,"reason":"out_of_stock","sku":"007"}`. Keep `false` a boolean and `"007"` a string. If the agreed outcome is a final refusal, verify both workers record that reason, issue no picking instruction and schedule no retry. Run the success fixture against the same input to confirm the worker can also proceed.
+
 ## Record the handoff
 
 Inventory the processes that declare queues, produce work, claim it, update the same records, publish results and release delayed jobs. A later consumer may translate an external receipt into the final status. Include that reader in the rehearsal or mark it as untested.

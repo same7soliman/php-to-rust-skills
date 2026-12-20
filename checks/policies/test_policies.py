@@ -36,9 +36,31 @@ class PolicyTests(unittest.TestCase):
         return self.document({"version": 1, "cases": [case]}, status)
 
     def test_bundled_examples_and_demo(self):
-        self.assertIn("7 matched", self.call(FIXTURES / "matches.json", 0))
-        self.assertIn("7 differed", self.call(FIXTURES / "drift.json", 1))
-        self.assertIn("7 intentional differences", self.call("--demo", 0))
+        self.assertIn("8 matched", self.call(FIXTURES / "matches.json", 0))
+        self.assertIn("8 differed", self.call(FIXTURES / "drift.json", 1))
+        self.assertIn("8 intentional differences", self.call("--demo", 0))
+
+    def test_caller_matrix_preserves_status(self):
+        path = FIXTURES / "callers.json"
+        self.assertIn("7 matched, 0 differed", self.call(path, 0))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual([c["expected"]["status"] for c in data["cases"]],
+                         [200, 401, 401, 403, 403, 404, 404])
+        data["cases"][5]["observed"]["status"] = 403
+        self.assertIn("DIFF  case 6 (caller): status", self.document(data, 1))
+
+    def test_caller_records_business_effects_separately(self):
+        denied = {"status": 403, "code": "edit_forbidden", "records": [], "writes": [], "events": []}
+        for field in ("records", "writes", "events"):
+            output = self.case("caller", denied, {**denied, field: [MARKER]}, 1)
+            self.assertIn(f"(caller): {field}", output)
+        self.assertIn("(caller): code", self.case("caller", denied, {**denied, "code": MARKER}, 1))
+
+    def test_caller_requires_valid_status_and_code(self):
+        valid = {"status": 401, "code": "token_expired", "records": [], "writes": [], "events": []}
+        for invalid in [{"status": True}, {"status": "401"}, {"status": 600}, {"code": []}, {"code": " "}]:
+            with self.subTest(invalid=invalid):
+                self.case("caller", valid, {**valid, **invalid}, 2)
 
     def test_unordered_fields_preserve_multiplicity(self):
         fields = {"fields": ["title", "year"]}

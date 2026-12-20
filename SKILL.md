@@ -12,7 +12,7 @@ Start with what callers depend on. A compatible port of a formatter may need one
 1. Identify the requested deliverable. For a plan or review, return the analysis without starting a rewrite. For an implementation, work in the requested repository and follow its build and test conventions.
 2. Find the actual entry point and one caller. Inspect the PHP runtime, extensions, framework version, locale, time zone, storage, and dependencies that can affect this path. Record the source revision or a snapshot identifier. Ask only about decisions the project cannot answer.
 3. Before running project code, understand what it can change and [isolate the test environment](references/start.md#isolate-the-test-environment). Use synthetic inputs, isolated stores, temporary files, and local substitutes for external services. Keep live traffic, deployment, and real deliveries outside local tests.
-4. For an application, [inventory its entry points and schemas](references/start.md#day-one-inventory) before estimating coverage. Compare the loaded router, active settings, and database metadata with the isolated fixtures. For a single function, use its actual callers and inputs.
+4. For an application, [inventory its entry points and schemas](references/start.md#day-one-inventory) before estimating coverage. Compare the loaded router, active settings, and database metadata with the isolated fixtures. For external integrations, [request sanitized success and refusal examples](references/workers.md#ask-for-integration-examples-at-kickoff) at kickoff. For a single function, use its actual callers and inputs.
 5. Choose one observable unit. Record an ordinary case, a boundary case, and a failure from PHP in an isolated fixture. Capture returned data or errors **and** state changes. Include a retry if the operation has a lasting effect. Keep a separate expectation for each business rule where both implementations could be wrong.
 
 ## Pick a path
@@ -23,7 +23,7 @@ Follow links relative to this file. Read the relevant guide, then the applicable
 | --- | --- | --- |
 | Function, method, or library | [Library contracts](guides/library.md) | Input types, return types, exceptions, mutated arguments |
 | CLI or scheduled command | [Commands](guides/cli.md) · [CLI runner](checks/cli/README.md) | stdout, stderr, exit status, output files |
-| HTTP API | [HTTP](guides/http.md) · [HTTP comparison](references/proof.md) | Status, headers, body, durable effects |
+| HTTP API | [Caller matrix](guides/http.md#caller-permissions) · [HTTP comparison](references/proof.md) | Caller permissions, status, headers, body, durable effects |
 | Database or cache | [Transactions](guides/transactions.md) · [Cache](guides/cache.md) | Reads after writes, rollback, expiration, concurrent outcomes |
 | Worker or scheduler | [Jobs](references/workers.md) · [Effect checks](checks/effects/README.md) | Redelivery, restart, committed results |
 | Import, export, or stream | [Files](guides/files.md) · [Reports](guides/reports.md) · [Streams](guides/streams.md) | Encoding, record boundaries, totals, interrupted output |

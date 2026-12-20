@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "active-editor",
+      "rule": "caller",
+      "expected": {"status": 200, "code": "updated", "records": ["atlas"], "writes": ["atlas.title"], "events": ["project.updated"]},
+      "observed": {"status": 200, "code": "updated", "records": ["atlas"], "writes": ["atlas.title"], "events": ["project.updated"]}
+    },
+    {
+      "id": "no-token",
+      "rule": "caller",
+      "expected": {"status": 401, "code": "authentication_required", "records": [], "writes": [], "events": []},
+      "observed": {"status": 401, "code": "authentication_required", "records": [], "writes": [], "events": []}
+    },
+    {
+      "id": "expired-token",
+      "rule": "caller",
+      "expected": {"status": 401, "code": "token_expired", "records": [], "writes": [], "events": []},
+      "observed": {"status": 401, "code": "token_expired", "records": [], "writes": [], "events": []}
+    },
+    {
+      "id": "suspended-account",
+      "rule": "caller",
+      "expected": {"status": 403, "code": "account_suspended", "records": [], "writes": [], "events": []},
+      "observed": {"status": 403, "code": "account_suspended", "records": [], "writes": [], "events": []}
+    },
+    {
+      "id": "read-only-subaccount",
+      "rule": "caller",
+      "expected": {"status": 403, "code": "edit_forbidden", "records": [], "writes": [], "events": []},
+      "observed": {"status": 403, "code": "edit_forbidden", "records": [], "writes": [], "events": []}
+    },
+    {
+      "id": "other-account-project",
+      "rule": "caller",
+      "expected": {"status": 404, "code": "not_found", "records": [], "writes": [], "events": []},
+      "observed": {"status": 404, "code": "not_found", "records": [], "writes": [], "events": []}
+    },
+    {
+      "id": "missing-project",
+      "rule": "caller",
+      "expected": {"status": 404, "code": "not_found", "records": [], "writes": [], "events": []},
+      "observed": {"status": 404, "code": "not_found", "records": [], "writes": [], "events": []}
+    }
+  ]
+}

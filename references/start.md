@@ -71,6 +71,10 @@ Check that the expected tables appear on both sides. An empty result can mean th
 
 List every required setting, especially `env()` calls without a default. Compare missing, empty and populated values using synthetic configuration. Check the active settings after the application boots, both with and without the project's configuration cache. A value supplied to a web process can be absent from a long-running worker. Record which keys are present and which source supplied them, keeping secret values out of reports. See [framework compatibility notes](traps.md).
 
+### Request real examples before writing stubs
+
+Ask the integration owner on day one for **sanitized examples of actual responses** from approved records. Include a success, a business refusal and a temporary failure. For queued work, ask for the later receipt as well. An HTTP 200 response may still mean the provider refused the operation. Keep original records private. Use [the worker guide](workers.md#ask-for-integration-examples-at-kickoff) to turn them into synthetic fixtures and mark anything still based on assumptions.
+
 ## Isolate the test environment
 
 Use a disposable database and queue, a separate cache namespace and an empty file store. Replace outbound integrations with local stubs that log synthetic calls. Disable unrelated scheduled tasks. Validate the actual network attachments and destinations before running writes.
@@ -84,14 +88,47 @@ docker network inspect --format '{{.Internal}}' "$test_net"
 
 Expect `true`. Attach the test runner, application, local stores and stub **only** to this network with `--network "$test_net"`. A second network, a host service or a mounted host socket can still carry traffic. Do not mount the Docker socket or publish service ports. Confirm that the expected synthetic operation arrives at the stub. Use a controlled local isolation check, never a real provider, to verify the boundary. After removing your own disposable containers, remove only the network you created with `docker network rm "$test_net"`.
 
-For a single offline process on macOS, `sandbox-exec` is deprecated and may be unavailable. Where installed, this smoke test runs PHP with networking denied. The profile leaves other operations permitted, including file access. It will also prevent connections to local TCP stubs.
+### Verify the macOS network restriction
+
+On macOS, `sandbox-exec` is deprecated and may be unavailable. Where installed, test the operation you intend to deny. The example uses Python 3 and PHP CLI. It opens its own temporary listener on the loopback interface, tries the same TCP connection with and without the sandbox, and closes the listener on exit. No public service is contacted.
 
 ```sh
-/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' \
-  "$(command -v php)" -n -r 'echo json_encode(["sku" => 17]), PHP_EOL;'
+python3 - <<'PY'
+import shutil, socket, subprocess
+
+client = """
+$s = @stream_socket_client($argv[1], $number, $why, 2);
+if ($s) { fclose($s); echo "connected"; exit(0); }
+if ($number === 1 || $number === 13) { echo "blocked: $why"; exit(3); }
+fwrite(STDERR, "unexpected socket error $number: $why");
+exit(2);
+"""
+php = shutil.which("php")
+if not php:
+    raise SystemExit("PHP CLI is required")
+sandbox = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"]
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(4)
+    address = "tcp://127.0.0.1:%d" % listener.getsockname()[1]
+    for label, prefix, expected in [("before", [], 0), ("sandbox", sandbox, 3), ("after", [], 0)]:
+        result = subprocess.run(prefix + [php, "-n", "-r", client, address],
+                                capture_output=True, text=True, timeout=5)
+        print(label, result.stdout or result.stderr)
+        if result.returncode != expected or not result.stdout:
+            raise SystemExit("Isolation check failed or inconclusive")
+PY
 ```
 
-Use the isolated container setup for a multi-service run. If the isolation check fails, fix the test environment before running side-effecting cases.
+A successful run on macOS with an English locale can look like this.
+
+```text
+before connected
+sandbox blocked: Operation not permitted
+after connected
+```
+
+Both control connections must work. Only a permission error in the sandbox counts as a block. A refused connection, a timeout or a missing executable makes the test inconclusive. This confirms the restriction for this PHP process and loopback TCP connection only. The profile still allows file access. Use the isolated container setup for a multi-service run where PHP must reach local stubs. Fix any failed isolation check before running side-effecting cases.
 
 ## Build a baseline
 
